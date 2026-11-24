@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fetchLightpanda,
   LightpandaUnavailable,
-  resolveLightpandaBinary,
   setLightpandaRunnerForTesting,
 } from "../../extensions/web-fetch/lightpanda.js";
 
@@ -31,7 +30,7 @@ afterEach(() => {
 describe("Lightpanda provider", () => {
   it("resolves the configured executable and dumps Markdown", async () => {
     setupBinary();
-    const content = `# Rendered page\n\n${"Useful rendered content. ".repeat(30)}`;
+    const content = `# Rendered page\n\n${"Useful rendered content. ".repeat(30)}[Related](https://example.com/related?solution=test&jsc_token=token)`;
     const runner = vi.fn(async (_binary, args, options) => ({
       stdout: output(content),
       stderr: "",
@@ -41,9 +40,9 @@ describe("Lightpanda provider", () => {
 
     const result = await fetchLightpanda("https://example.com/page", false);
 
-    expect(await resolveLightpandaBinary()).toBe(process.execPath);
     expect(runner).toHaveBeenCalledTimes(1);
-    const [, args, options] = runner.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
+    const [binary, args, options] = runner.mock.calls[0] as unknown as [string, string[], { env: NodeJS.ProcessEnv }];
+    expect(binary).toBe(process.execPath);
     expect(args).toContain("--block-private-networks");
     expect(args).toContain("--strip-mode");
     expect(args).toContain("ui");
@@ -53,6 +52,7 @@ describe("Lightpanda provider", () => {
       sourceUrl: "https://example.com/page",
       conversionMethod: "Lightpanda browser dump",
     });
+    expect(result.markdown).toContain("[Related](https://example.com/related)");
     expect(result.markdown).not.toContain("solution=");
     expect(result.markdown).not.toContain("jsc_token=");
   });

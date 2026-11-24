@@ -7,7 +7,7 @@ independent and can be loaded or disabled separately.
 | Extension | Entry point | Purpose |
 |---|---|---|
 | [web-fetch](./extensions/web-fetch/README.md) | `extensions/web-fetch/index.ts` | `fetch_web_md` tool: web page → Markdown via markdown.new, Jina, static fallback, and Lightpanda |
-| [browser-autoconnect](./extensions/browser-autoconnect/README.md) | `extensions/browser-autoconnect/index.ts` | Runs `/browser-setup` at interactive startup when `pi-browser-harness` is enabled |
+| [browser-autoconnect](./extensions/browser-autoconnect/README.md) | `extensions/browser-autoconnect/index.ts` | Checks remote-debugging approval at interactive startup when `pi-browser-harness` is enabled; does not run setup |
 | [cliproxy-tool-alias](./extensions/cliproxy-tool-alias/README.md) | `extensions/cliproxy-tool-alias/index.ts` | Restores tool names that CLIProxyAPI Claude cloaking leaves aliased (`zebra_write` → `write`) |
 | [export-open](./extensions/export-open/README.md) | `extensions/export-open/index.ts` | `/export-open`: exports session HTML to `/tmp` using Pi's exporter, then opens it in the default browser |
 | [local-file-links](./extensions/local-file-links/README.md) | `extensions/local-file-links/index.ts` | Makes workspace-relative Markdown links clickable in fullscreen |

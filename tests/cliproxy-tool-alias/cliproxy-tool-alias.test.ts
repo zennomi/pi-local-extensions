@@ -17,7 +17,6 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import cliproxyToolAlias, {
-  aliasCandidates,
   fixAssistantToolNames,
   resolveAliasedToolName,
 } from "../../extensions/cliproxy-tool-alias/index.js";
@@ -85,13 +84,8 @@ describe("resolveAliasedToolName", () => {
   });
 
   it("prefers the most specific candidate", () => {
-    expect(aliasCandidates("mcp__ocean_tiger__zebra_write")).toEqual([
-      "mcp__ocean_tiger__zebra_write",
-      "ocean_tiger__zebra_write",
-      "tiger__zebra_write",
-      "zebra_write",
-      "write",
-    ]);
+    const known = new Set(["write", "zebra_write", "ocean_tiger__zebra_write"]);
+    expect(resolveAliasedToolName("mcp__ocean_tiger__zebra_write", known)).toBe("ocean_tiger__zebra_write");
   });
 });
 

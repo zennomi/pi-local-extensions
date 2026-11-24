@@ -1,61 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MockAgent } from "undici";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import extension from "../../extensions/web-fetch/index.js";
+import { describe, expect, it, vi } from "vitest";
+import { getTool, useWebFetchFixture } from "./tool-fixture.js";
 import { convertLocalSource } from "../../extensions/web-fetch/local-convert.js";
-import { setLocalDispatcherForTesting } from "../../extensions/web-fetch/local-fetch.js";
 
-interface ToolResult {
-  content: Array<{ type: "text"; text: string }>;
-  details: Record<string, unknown>;
-}
-
-interface RegisteredTool {
-  execute: (
-    toolCallId: string,
-    params: { url: string; method?: "auto" | "ai" | "browser"; retain_images?: boolean },
-    signal?: AbortSignal,
-  ) => Promise<ToolResult>;
-}
-
-const agents: MockAgent[] = [];
-
-function getTool(activeTools: string[] = []): RegisteredTool {
-  let registered: RegisteredTool | undefined;
-  extension({
-    registerTool(tool: unknown) {
-      registered = tool as RegisteredTool;
-    },
-    getActiveTools() {
-      return activeTools;
-    },
-  } as ExtensionAPI);
-  if (!registered) throw new Error("Extension did not register its tool.");
-  return registered;
-}
-
-function useLocalHttp(origin: string) {
-  const agent = new MockAgent();
-  agent.disableNetConnect();
-  agents.push(agent);
-  setLocalDispatcherForTesting(agent);
-  return agent.get(origin);
-}
+const useLocalHttp = useWebFetchFixture();
 
 function primaryFailure() {
   vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ error: "unavailable" }), { status: 503 }))));
 }
-
-beforeEach(() => {
-  vi.stubEnv("PI_WEB_FETCH_LIGHTPANDA", "0");
-  vi.stubEnv("ROTATE_PROXY_URL", "");
-});
-
-afterEach(async () => {
-  vi.unstubAllGlobals();
-  setLocalDispatcherForTesting();
-  await Promise.all(agents.splice(0).map((agent) => agent.close()));
-});
 
 describe("local fallback", () => {
   it("uses direct Markdown after the markdown.new service fails", async () => {

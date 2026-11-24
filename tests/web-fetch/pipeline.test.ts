@@ -1,42 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MockAgent } from "undici";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import extension from "../../extensions/web-fetch/index.js";
+import { describe, expect, it, vi } from "vitest";
+import { jsonResponse } from "./http-fixtures.js";
+import { getTool, useWebFetchFixture } from "./tool-fixture.js";
 import { setLightpandaRunnerForTesting } from "../../extensions/web-fetch/lightpanda.js";
-import { setLocalDispatcherForTesting } from "../../extensions/web-fetch/local-fetch.js";
 
-interface ToolResult {
-  content: Array<{ type: "text"; text: string }>;
-  details: Record<string, unknown>;
-}
-
-interface RegisteredTool {
-  execute(
-    toolCallId: string,
-    params: { url: string; method?: "auto" | "ai" | "browser"; retain_images?: boolean },
-    signal?: AbortSignal,
-  ): Promise<ToolResult>;
-}
-
-const agents: MockAgent[] = [];
-
-function getTool(): RegisteredTool {
-  let registered: RegisteredTool | undefined;
-  extension({
-    registerTool(tool: unknown) {
-      registered = tool as RegisteredTool;
-    },
-  } as ExtensionAPI);
-  if (!registered) throw new Error("Extension did not register its tool.");
-  return registered;
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+const useLocalHttp = useWebFetchFixture();
 
 function markdownPayload(content: string) {
   return {
@@ -55,27 +22,6 @@ function jinaPayload(content: string) {
     data: { title: "Jina", url: "https://example.com/final", content },
   };
 }
-
-function useLocalHttp(origin: string) {
-  const agent = new MockAgent();
-  agent.disableNetConnect();
-  agents.push(agent);
-  setLocalDispatcherForTesting(agent);
-  return agent.get(origin);
-}
-
-beforeEach(() => {
-  vi.stubEnv("ROTATE_PROXY_URL", "");
-  vi.stubEnv("PI_WEB_FETCH_LIGHTPANDA", "0");
-});
-
-afterEach(async () => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  setLocalDispatcherForTesting();
-  setLightpandaRunnerForTesting();
-  await Promise.all(agents.splice(0).map((agent) => agent.close()));
-});
 
 describe("provider pipeline", () => {
   it("uses Jina when markdown.new returns thin content", async () => {
@@ -158,20 +104,4 @@ describe("provider pipeline", () => {
     expect(result.content[0]!.text).toContain("Incomplete fetch");
   });
 
-  it("stops immediately when the caller aborts", async () => {
-    const fetchMock = vi.fn((_url: string | URL | Request, init?: RequestInit) =>
-      new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), {
-          once: true,
-        });
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    const controller = new AbortController();
-    const pending = getTool().execute("pipeline-abort", { url: "https://example.com/" }, controller.signal);
-    controller.abort("stop");
-
-    await expect(pending).rejects.toThrow("request was aborted");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
 });

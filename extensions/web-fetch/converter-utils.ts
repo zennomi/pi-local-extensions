@@ -1,7 +1,8 @@
 import { ProxyAgent, type Dispatcher } from "undici";
 
-export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
-export const TIMEOUT_MS = 30_000;
+import { declaredBodyTooLarge, readBoundedBody, responseSizeError } from "./response-body.js";
+
+const TIMEOUT_MS = 30_000;
 
 export class ConverterError extends Error {
   constructor(
@@ -37,47 +38,47 @@ export function rotateProxyUrl(): string | undefined {
   }
 }
 
-export async function readResponseText(
-  response: Response,
-  maxBytes: number,
-  responseSizeError: () => Error,
-): Promise<string> {
-  const contentLength = response.headers.get("content-length");
-  if (contentLength !== null) {
-    const declaredLength = Number(contentLength);
-    if (Number.isSafeInteger(declaredLength) && declaredLength > maxBytes) {
-      throw responseSizeError();
-    }
-  }
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
-  if (!response.body) return "";
+export async function readResponseText(response: Response, source: string): Promise<string> {
+  if (declaredBodyTooLarge(response)) throw responseSizeError(source);
+  return readBoundedBody(response, source);
+}
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  const chunks: string[] = [];
-  let receivedBytes = 0;
+/** Keep the deadline active through both the HTTP request and consumption of its body. */
+export async function withConverterRequest<T>(
+  label: string,
+  signal: AbortSignal | undefined,
+  request: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const aborted = (cause: unknown) => new Error(`${label} request was aborted.`, { cause });
+  if (signal?.aborted) throw aborted(signal.reason);
+
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort(signal?.reason);
+  signal?.addEventListener("abort", abortFromParent, { once: true });
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, TIMEOUT_MS);
 
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      receivedBytes += value.byteLength;
-      if (receivedBytes > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw responseSizeError();
-      }
-      chunks.push(decoder.decode(value, { stream: true }));
-    }
-    chunks.push(decoder.decode());
-    return chunks.join("");
+    return await request(controller.signal);
+  } catch (error) {
+    if (timedOut) throw new Error(`${label} request timed out after ${TIMEOUT_MS / 1_000}s.`, { cause: error });
+    if (signal?.aborted) throw aborted(error);
+    if (errorMessage(error).includes("response exceeds the") || error instanceof ConverterError) throw error;
+    throw new ConverterError(`${label} request failed: ${errorMessage(error)}`, label.toLowerCase(), 0, true, { cause: error });
   } finally {
-    reader.releaseLock();
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", abortFromParent);
   }
 }
 
 export async function withProxyRetry<T>(
-  provider: string,
   attempt: (dispatcher?: Dispatcher, proxyUrl?: string) => Promise<T>,
   signal?: AbortSignal,
 ): Promise<{ value: T; usedProxy?: boolean }> {

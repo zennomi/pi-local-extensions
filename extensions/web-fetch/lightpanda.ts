@@ -2,13 +2,13 @@ import { access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter } from "node:path";
 import { execFile } from "node:child_process";
-import type { Dispatcher } from "undici";
+import type { ProviderResult } from "./provider-result.js";
+import { MAX_RESPONSE_BYTES, responseSizeError } from "./response-body.js";
 import { assessContent } from "./content-quality.js";
 import {
   ConverterError,
-  MAX_RESPONSE_BYTES,
-  TIMEOUT_MS,
   errorMessage,
+  isRecord,
   rotateProxyUrl,
   withProxyRetry,
 } from "./converter-utils.js";
@@ -18,17 +18,6 @@ const LIGHTPANDA_WAIT_MS = 10_000;
 const LIGHTPANDA_TERMINATE_MS = 25_000;
 const LIGHTPANDA_HTTP_TIMEOUT_MS = 15_000;
 const LIGHTPANDA_MAX_BUFFER = MAX_RESPONSE_BYTES + 2 * 1024 * 1024;
-
-export interface LightpandaResult {
-  markdown: string;
-  title?: string;
-  sourceUrl: string;
-  conversionMethod: string;
-  warnings: string[];
-  targetStatus?: number;
-  partial?: boolean;
-  usedProxy?: boolean;
-}
 
 export interface LightpandaRunOptions {
   env: NodeJS.ProcessEnv;
@@ -70,7 +59,7 @@ async function executable(path: string): Promise<boolean> {
   }
 }
 
-export async function resolveLightpandaBinary(): Promise<string | undefined> {
+async function resolveLightpandaBinary(): Promise<string | undefined> {
   if (process.env.PI_WEB_FETCH_LIGHTPANDA === "0") return undefined;
 
   const configured = process.env.LIGHTPANDA_PATH?.trim();
@@ -109,7 +98,7 @@ function defaultRunner(
         settled = true;
         cleanup();
         if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
-          reject(new Error("Lightpanda response exceeds the 10.0MB limit."));
+          reject(responseSizeError("Lightpanda"));
           return;
         }
         const exitCode = typeof error?.code === "number" ? error.code : error ? 1 : 0;
@@ -165,10 +154,6 @@ function argsFor(url: string, retainImages: boolean, proxyUrl?: string): string[
   ];
 }
 
-export function buildLightpandaArgs(url: string, retainImages: boolean, proxyUrl?: string): string[] {
-  return argsFor(url, retainImages, proxyUrl);
-}
-
 function cleanUrl(value: string): string {
   try {
     const url = new URL(value);
@@ -192,12 +177,12 @@ function titleFromMarkdown(markdown: string): string | undefined {
 function parseOutput(
   url: string,
   raw: LightpandaRunResult,
-): LightpandaResult {
+): ProviderResult {
   let payload: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(raw.stdout.trim());
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an object");
-    payload = parsed as Record<string, unknown>;
+    if (!isRecord(parsed)) throw new Error("not an object");
+    payload = parsed;
   } catch (error) {
     throw new ConverterError(
       `Lightpanda returned invalid JSON${raw.stderr.trim() ? `: ${redact(raw.stderr.trim())}` : "."}`,
@@ -244,7 +229,7 @@ async function runOnce(
   retainImages: boolean,
   signal: AbortSignal | undefined,
   proxyUrl?: string,
-): Promise<LightpandaResult> {
+): Promise<ProviderResult> {
   const runner = testRunner ?? defaultRunner;
   let raw: LightpandaRunResult;
   try {
@@ -266,7 +251,7 @@ export async function fetchLightpanda(
   url: string,
   retainImages: boolean,
   signal?: AbortSignal,
-): Promise<LightpandaResult> {
+): Promise<ProviderResult> {
   const binary = await resolveLightpandaBinary();
   if (!binary) {
     if (process.env.PI_WEB_FETCH_LIGHTPANDA === "0") {
@@ -276,16 +261,12 @@ export async function fetchLightpanda(
   }
 
   const { value: direct, usedProxy: errorUsedProxy } = await withProxyRetry(
-    "lightpanda",
-    (_dispatcher: Dispatcher | undefined, proxyUrl?: string) => runOnce(binary, url, retainImages, signal, proxyUrl),
+    (_dispatcher, proxyUrl) => runOnce(binary, url, retainImages, signal, proxyUrl),
     signal,
   );
   if (errorUsedProxy) return { ...direct, usedProxy: true };
 
-  const quality = assessContent(direct.markdown, {
-    partial: direct.partial,
-    targetStatus: direct.targetStatus,
-  });
+  const quality = assessContent(direct.markdown, direct);
   const proxyUrl = rotateProxyUrl();
   if (!proxyUrl || (!quality.thin && !quality.blocked)) return direct;
 

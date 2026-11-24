@@ -1,49 +1,11 @@
 import { readFile, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import extension, { validateUrl } from "../../extensions/web-fetch/index.js";
+import { describe, expect, it, vi } from "vitest";
+import { validateUrl } from "../../extensions/web-fetch/index.js";
+import { abortingFetch, jsonResponse } from "./http-fixtures.js";
+import { getTool, useWebFetchFixture } from "./tool-fixture.js";
 
-interface ToolResult {
-  content: Array<{ type: "text"; text: string }>;
-  details: Record<string, unknown>;
-}
-
-interface RegisteredTool {
-  name: string;
-  label: string;
-  description: string;
-  promptSnippet: string;
-  promptGuidelines: string[];
-  parameters: unknown;
-  execute: (
-    toolCallId: string,
-    params: { url: string; method?: "auto" | "ai" | "browser"; retain_images?: boolean },
-    signal?: AbortSignal,
-  ) => Promise<ToolResult>;
-}
-
-function getTool(): RegisteredTool {
-  let registered: RegisteredTool | undefined;
-  extension({
-    registerTool(tool: unknown) {
-      registered = tool as RegisteredTool;
-    },
-  } as ExtensionAPI);
-  if (!registered) throw new Error("Extension did not register its tool.");
-  return registered;
-}
-
-function jsonResponse(
-  body: unknown,
-  status = 200,
-  headers: Record<string, string> = {},
-): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json", ...headers },
-  });
-}
+useWebFetchFixture();
 
 const DEFAULT_MARKDOWN = `# Example\n\n${"Useful content. ".repeat(40)}`;
 
@@ -57,29 +19,6 @@ function successfulPayload(content = DEFAULT_MARKDOWN) {
     duration_ms: 12,
   };
 }
-
-function abortingFetch() {
-  return vi.fn((_url: string | URL | Request, init?: RequestInit) =>
-    new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener(
-        "abort",
-        () => reject(new DOMException("The operation was aborted.", "AbortError")),
-        { once: true },
-      );
-    }),
-  );
-}
-
-beforeEach(() => {
-  vi.stubEnv("PI_WEB_FETCH_LIGHTPANDA", "0");
-  vi.stubEnv("ROTATE_PROXY_URL", "");
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 describe("fetch_web_md extension", () => {
   it("registers the documented fetch_web_md tool", () => {

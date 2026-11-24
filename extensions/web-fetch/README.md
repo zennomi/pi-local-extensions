@@ -2,7 +2,7 @@
 
 Adds the `fetch_web_md` tool: converts a public web page to Markdown through remote converters, a bounded static fallback, and Lightpanda for JavaScript-rendered pages.
 
-Entry point: [`index.ts`](./index.ts). Helpers: `content-quality.ts`, `converter-utils.ts`, `jina.ts`, `lightpanda.ts`, `local-fetch.ts`, `local-convert.ts`, `url-safety.ts`.
+Entry point and provider selection: [`index.ts`](./index.ts). Provider-specific request and parsing code lives alongside it.
 
 Runtime dependencies (from the repository `package.json`): `ipaddr.js`, `undici`, `jsdom`, `@mozilla/readability`, `turndown`, `turndown-plugin-gfm`.
 

@@ -5,7 +5,7 @@ import {
   browserSessionMarkerPath,
   checkRemoteDebugging,
   isHarnessEnabled,
-  parseDevToolsActivePort,
+  parseDevToolsActivePortInfo,
   registerBrowserAutoconnect,
   type RemoteDebuggingDeps,
 } from "../../extensions/browser-autoconnect/index.js";
@@ -154,10 +154,10 @@ describe("checkRemoteDebugging", () => {
   });
 
   it("parses only valid port numbers and requires the browser WebSocket path", () => {
-    expect(parseDevToolsActivePort("9222\n/devtools/browser/x")).toBe(9222);
-    expect(parseDevToolsActivePort("9222")).toBeUndefined();
-    expect(parseDevToolsActivePort("")).toBeUndefined();
-    expect(parseDevToolsActivePort("70000\n/x")).toBeUndefined();
+    expect(parseDevToolsActivePortInfo("9222\n/devtools/browser/x")).toEqual({ port: 9222, browserPath: "/devtools/browser/x" });
+    expect(parseDevToolsActivePortInfo("9222")).toBeUndefined();
+    expect(parseDevToolsActivePortInfo("")).toBeUndefined();
+    expect(parseDevToolsActivePortInfo("70000\n/x")).toBeUndefined();
   });
 
   it("checks Edge before Chrome on macOS", () => {

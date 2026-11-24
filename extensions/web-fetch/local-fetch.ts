@@ -1,10 +1,9 @@
 import { lookup } from "node:dns";
 import { Agent, fetch as undiciFetch, type Dispatcher, type Response as UndiciResponse } from "undici";
-import { formatSize } from "@earendil-works/pi-coding-agent";
+import { declaredBodyTooLarge, readBoundedBody, responseSizeError } from "./response-body.js";
 import { isPublicIpAddress, validateHostname, validateUrl } from "./url-safety.js";
 
 const LOCAL_TIMEOUT_MS = 20_000;
-const MAX_LOCAL_RESPONSE_BYTES = 10 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const MAX_LOCAL_REQUESTS = 8;
 const USER_AGENT = "pi-web-fetch/0.1 (+https://pi.dev)";
@@ -43,41 +42,12 @@ function localError(message: string, cause?: unknown): Error {
   return new Error(`Local fallback: ${message}`, cause === undefined ? undefined : { cause });
 }
 
-function responseSizeError(): Error {
-  return localError(`response exceeds the ${formatSize(MAX_LOCAL_RESPONSE_BYTES)} limit.`);
-}
-
 async function readBoundedText(response: UndiciResponse): Promise<string> {
-  const contentLength = response.headers.get("content-length");
-  if (contentLength !== null) {
-    const length = Number(contentLength);
-    if (Number.isSafeInteger(length) && length > MAX_LOCAL_RESPONSE_BYTES) {
-      await response.body?.cancel().catch(() => undefined);
-      throw responseSizeError();
-    }
+  if (declaredBodyTooLarge(response)) {
+    await response.body?.cancel().catch(() => undefined);
+    throw responseSizeError("Local fallback:");
   }
-  if (!response.body) return "";
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  const chunks: string[] = [];
-  let bytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > MAX_LOCAL_RESPONSE_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        throw responseSizeError();
-      }
-      chunks.push(decoder.decode(value, { stream: true }));
-    }
-    chunks.push(decoder.decode());
-    return chunks.join("");
-  } finally {
-    reader.releaseLock();
-  }
+  return readBoundedBody(response, "Local fallback:");
 }
 
 function safeLookup(

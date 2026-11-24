@@ -20,7 +20,7 @@ của provider `cliproxyapi` mà tên không phải tool đang active, extension
 1. Mỗi đoạn sau một `__` (bỏ tiền tố `mcp__<server>__`).
 2. Đoạn đó sau khi bỏ một từ BIP-39 đầu (`zebra_write` → `write`).
 
-Ứng viên đầu tiên trùng tên một tool đang active sẽ được dùng. Message được sửa tại chỗ, nên
+Ứng viên đầu tiên trùng tên một tool đang active sẽ được dùng. Handler trả về message mới với các tên đã khôi phục, nên
 session lưu tên đúng và lịch sử gửi cho các turn sau cũng đúng. Tên không khớp (ví dụ `zebra_deploy`
 hoặc `my_bash`) được giữ nguyên để Pi báo lỗi như cũ.
 

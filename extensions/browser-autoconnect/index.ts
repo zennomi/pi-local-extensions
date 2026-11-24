@@ -5,17 +5,6 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-interface SessionStartContext {
-  readonly hasUI: boolean;
-  readonly ui: {
-    notify(message: string, level: "info" | "warning" | "error"): void;
-  };
-}
-
-interface SessionStartEvent {
-  readonly reason: string;
-}
-
 export interface BrowserProfileDir {
   readonly browser: string;
   readonly dir: string;
@@ -48,7 +37,7 @@ export function browserProfileDirs(
 ): BrowserProfileDir[] {
   const dirs: BrowserProfileDir[] = [];
   const override = env["CHROME_USER_DATA_DIR"];
-  if (override) dirs.push({ browser: "Custom", dir: override.replace(/^~(?=$|[/\\])/, home) });
+  if (override) dirs.push({ browser: "Custom", dir: expandHome(override, home) });
 
   if (platform === "darwin") {
     const base = join(home, "Library", "Application Support");
@@ -99,7 +88,7 @@ interface BrowserSessionMarker {
   readonly browserPath: string;
 }
 
-const expandMarkerDir = (value: string, home: string): string =>
+const expandHome = (value: string, home: string): string =>
   value.replace(/^~(?=$|[/\\])/, home);
 
 /** Approval is remembered only for the current browser process, identified by its DevTools UUID. */
@@ -108,7 +97,7 @@ export function browserSessionMarkerPath(
   home: string = homedir(),
 ): string {
   const configured = env["PI_CODING_AGENT_DIR"];
-  const agentDir = configured ? expandMarkerDir(configured, home) : join(home, ".pi", "agent");
+  const agentDir = configured ? expandHome(configured, home) : join(home, ".pi", "agent");
   return join(agentDir, "browser-autoconnect.json");
 }
 
@@ -179,10 +168,6 @@ export function parseDevToolsActivePortInfo(raw: string): DevToolsActivePort | u
   return { port, browserPath: browserPathLine };
 }
 
-export function parseDevToolsActivePort(raw: string): number | undefined {
-  return parseDevToolsActivePortInfo(raw)?.port;
-}
-
 /**
  * Remote debugging is enabled only after a real DevTools WebSocket connection is accepted. The
  * browser creates DevToolsActivePort and starts listening before the per-connection Allow dialog is
@@ -235,25 +220,23 @@ export function registerBrowserAutoconnect(pi: ExtensionAPI, deps: RemoteDebuggi
   let done = false;
 
   pi.on("session_start", async (event, ctx) => {
-    const sessionEvent = event as SessionStartEvent;
-    const sessionContext = ctx as unknown as SessionStartContext;
-    if (done || sessionEvent.reason !== "startup" || !sessionContext.hasUI) return;
+    if (done || event.reason !== "startup" || !ctx.hasUI) return;
     done = true;
     if (!isHarnessEnabled(pi)) return;
 
     try {
       const status = await checkRemoteDebugging(deps);
       if (status.enabled) {
-        sessionContext.ui.notify(`Browser remote debugging enabled (${status.browser}, port ${status.port})`, "info");
+        ctx.ui.notify(`Browser remote debugging enabled (${status.browser}, port ${status.port})`, "info");
       } else {
-        sessionContext.ui.notify(
+        ctx.ui.notify(
           "Browser remote debugging is not enabled. Open edge://inspect/#remote-debugging " +
             "(or chrome://inspect/#remote-debugging), enable it, then run /browser-setup.",
           "warning",
         );
       }
     } catch (error) {
-      sessionContext.ui.notify(`Browser remote debugging check failed: ${String(error)}`, "warning");
+      ctx.ui.notify(`Browser remote debugging check failed: ${String(error)}`, "warning");
     }
   });
 }

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
+const fileUrlPrefix = /^file:\/\//i;
 // Query Launch Services for this file, not an extension/MIME allowlist. No GUI or Apple Events.
 const queryEditor = `ObjC.import("AppKit"); function run(args) {
   const app = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.fileURLWithPath(args[0]));
@@ -28,7 +29,7 @@ async function launch(cli: string, args: string[]) {
 
 /** Return false to delegate unmodified to Pi. Look up the application only after a click. */
 export async function openProjectFile(target: string, cwd: string, lookup = editorForFile, run = launch): Promise<boolean> {
-  if (!/^file:\/\//i.test(target)) return false;
+  if (!fileUrlPrefix.test(target)) return false;
   let file: string, cli: string | undefined;
   try {
     file = fileURLToPath(target); // rejects remote hosts and encoded separators on macOS
@@ -54,7 +55,7 @@ export function workspaceLinkWidget(tui: object, cwd: string, warn: (message: st
     const original = host.openUrl;
     const owner = {};
     host.openUrl = target => {
-      if (!/^file:\/\//i.test(target)) return original(target);
+      if (!fileUrlPrefix.test(target)) return original(target);
       void route(target, cwd).then(handled => { if (!handled) original(target); }).catch(() => {
         warn("Antigravity IDE could not open this file in the Pi workspace.");
       });

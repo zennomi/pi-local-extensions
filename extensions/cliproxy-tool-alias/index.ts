@@ -17,7 +17,7 @@ export const CLIPROXY_PROVIDERS: ReadonlySet<string> = new Set(["cliproxyapi"]);
 const WORDS = new Set(BIP39_WORDS);
 
 /** Candidate names derived from a possibly aliased tool name, most specific first. */
-export function aliasCandidates(name: string): string[] {
+function aliasCandidates(name: string): string[] {
   const tails = [name];
   for (let i = name.indexOf("__"); i !== -1; i = name.indexOf("__", i + 2)) {
     const tail = name.slice(i + 2);

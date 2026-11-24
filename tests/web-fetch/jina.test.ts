@@ -1,12 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchJina } from "../../extensions/web-fetch/jina.js";
 
-function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json", ...headers },
-  });
-}
+import { abortingFetch, jsonResponse } from "./http-fixtures.js";
 
 function successfulResponse(content = "# Jina page\n\nUseful content.") {
   return {
@@ -20,17 +15,10 @@ function successfulResponse(content = "# Jina page\n\nUseful content.") {
   };
 }
 
-function abortingFetch() {
-  return vi.fn((_url: string | URL | Request, init?: RequestInit) =>
-    new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener(
-        "abort",
-        () => reject(new DOMException("The operation was aborted.", "AbortError")),
-        { once: true },
-      );
-    }),
-  );
-}
+beforeEach(() => {
+  vi.stubEnv("JINA_API_KEY", "");
+  vi.stubEnv("ROTATE_PROXY_URL", "");
+});
 
 afterEach(() => {
   vi.useRealTimers();

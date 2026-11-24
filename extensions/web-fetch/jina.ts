@@ -1,26 +1,16 @@
 import type { Dispatcher } from "undici";
 import {
   ConverterError,
-  MAX_RESPONSE_BYTES,
-  TIMEOUT_MS,
-  errorMessage,
   hasRateLimitSignal,
+  isRecord,
+  withConverterRequest,
   readResponseText,
   withProxyRetry,
 } from "./converter-utils.js";
 
-const JINA_URL = "https://r.jina.ai/";
+import type { ProviderResult } from "./provider-result.js";
 
-export interface JinaResult {
-  markdown: string;
-  title?: string;
-  sourceUrl: string;
-  conversionMethod: string;
-  warnings: string[];
-  targetStatus?: number;
-  rateLimitRemaining?: string;
-  usedProxy?: boolean;
-}
+const JINA_URL = "https://r.jina.ai/";
 
 interface JinaData {
   title?: unknown;
@@ -38,12 +28,8 @@ interface JinaResponse {
   message?: unknown;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function responseSizeError(): Error {
-  return new Error("jina response exceeds the 10.0MB limit.");
+function rateLimitRemaining(response: Response): string | undefined {
+  return response.headers.get("x-ratelimit-remaining") ?? response.headers.get("x-rate-limit-remaining") ?? undefined;
 }
 
 function payloadData(payload: JinaResponse): JinaData | undefined {
@@ -59,8 +45,7 @@ function failure(response: Response, payload?: JinaResponse): ConverterError {
     response.statusText ||
     "Request failed.";
   const status = response.status || (typeof payload?.code === "number" ? payload.code : 0);
-  const remaining =
-    response.headers.get("x-ratelimit-remaining") ?? response.headers.get("x-rate-limit-remaining");
+  const remaining = rateLimitRemaining(response);
   const retryViaProxy =
     response.status === 429 ||
     response.status === 403 ||
@@ -79,19 +64,8 @@ async function requestJina(
   retainImages: boolean,
   signal: AbortSignal | undefined,
   dispatcher?: Dispatcher,
-): Promise<{ result: JinaResult; response: Response }> {
-  if (signal?.aborted) throw new Error("Jina request was aborted.", { cause: signal.reason });
-
-  const controller = new AbortController();
-  let timedOut = false;
-  const abortFromParent = () => controller.abort(signal?.reason);
-  signal?.addEventListener("abort", abortFromParent, { once: true });
-  const timeout = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, TIMEOUT_MS);
-
-  try {
+): Promise<ProviderResult> {
+  return withConverterRequest("Jina", signal, async (requestSignal) => {
     const request: RequestInit & { dispatcher?: Dispatcher } = {
       method: "GET",
       headers: {
@@ -101,12 +75,12 @@ async function requestJina(
           ? { Authorization: `Bearer ${process.env.JINA_API_KEY.trim()}` }
           : {}),
       },
-      signal: controller.signal,
+      signal: requestSignal,
     };
     if (dispatcher) request.dispatcher = dispatcher;
 
     const response = await fetch(`${JINA_URL}${url}`, request);
-    const raw = await readResponseText(response, MAX_RESPONSE_BYTES, responseSizeError);
+    const raw = await readResponseText(response, "jina");
     let payload: JinaResponse | undefined;
     try {
       const parsed: unknown = JSON.parse(raw);
@@ -133,47 +107,25 @@ async function requestJina(
     const targetStatus = typeof data.httpStatus === "number" ? data.httpStatus : undefined;
     const warnings = typeof data.warning === "string" && data.warning ? [data.warning] : [];
     return {
-      response,
-      result: {
-        markdown: data.content,
-        title: typeof data.title === "string" && data.title ? data.title : undefined,
-        sourceUrl: typeof data.url === "string" ? data.url : url,
-        conversionMethod: "Jina Reader",
-        warnings,
-        targetStatus,
-        rateLimitRemaining:
-          response.headers.get("x-ratelimit-remaining") ??
-          response.headers.get("x-rate-limit-remaining") ??
-          undefined,
-      },
+      markdown: data.content,
+      title: typeof data.title === "string" && data.title ? data.title : undefined,
+      sourceUrl: typeof data.url === "string" ? data.url : url,
+      conversionMethod: "Jina Reader",
+      warnings,
+      targetStatus,
+      rateLimitRemaining: rateLimitRemaining(response),
     };
-  } catch (error) {
-    if (timedOut) {
-      throw new Error(`Jina request timed out after ${TIMEOUT_MS / 1_000}s.`, { cause: error });
-    }
-    if (signal?.aborted) {
-      throw new Error("Jina request was aborted.", { cause: error });
-    }
-    if (errorMessage(error).includes("response exceeds the")) throw error;
-    if (error instanceof ConverterError) throw error;
-    throw new ConverterError(`Jina request failed: ${errorMessage(error)}`, "jina", 0, true, {
-      cause: error,
-    });
-  } finally {
-    clearTimeout(timeout);
-    signal?.removeEventListener("abort", abortFromParent);
-  }
+  });
 }
 
 export async function fetchJina(
   url: string,
   retainImages: boolean,
   signal?: AbortSignal,
-): Promise<JinaResult> {
+): Promise<ProviderResult> {
   const { value, usedProxy } = await withProxyRetry(
-    "jina",
     (dispatcher) => requestJina(url, retainImages, signal, dispatcher),
     signal,
   );
-  return { ...value.result, usedProxy };
+  return { ...value, usedProxy };
 }
