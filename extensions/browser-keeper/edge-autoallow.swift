@@ -120,6 +120,8 @@ func guardReason(ports: [Int], browserPid: pid_t) -> String? {
 }
 
 // ---- main ----
+// "NOT TRUSTED" and "scan start" are matched in autoallow.log by keeper.mjs (autoAllowStatus) and
+// install-autoallow.sh; keep the wording in sync.
 if !AXIsProcessTrusted() {
   log("NOT TRUSTED for Accessibility: grant it to \(CommandLine.arguments[0]) in System Settings > Privacy & Security > Accessibility")
   _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)

@@ -14,6 +14,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
  */
 
 export const KEEPER_SOCKET = "/tmp/pi-browser-keeper.sock";
+// Written by keeper.mjs (keeper.log, daemon.log) and edge-autoallow.swift (autoallow.log).
+const LOG_DIR = "~/Library/Logs/pi-browser";
 
 export interface KeeperStatus {
   readonly pid: number;
@@ -28,8 +30,7 @@ export interface KeeperStatus {
 }
 
 export interface KeeperDeps {
-  readonly socketPath?: string;
-  readonly readStatus?: (socketPath: string) => Promise<KeeperStatus | null>;
+  readonly readStatus?: () => Promise<KeeperStatus | null>;
   readonly spawnKeeper?: () => void;
   readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -73,10 +74,8 @@ export function readKeeperStatus(socketPath: string = KEEPER_SOCKET, timeoutMs =
 export const keeperScriptPath = (): string => join(dirname(fileURLToPath(import.meta.url)), "keeper.mjs");
 
 /** Node that runs the keeper: pi's own Node, or `node` from PATH when pi is a Bun-compiled binary. */
-export const keeperNode = (
-  versions: Readonly<Record<string, string | undefined>> = process.versions,
-  execPath: string = process.execPath,
-): string => process.env["PI_BROWSER_NODE"] ?? ("bun" in versions ? "node" : execPath);
+const keeperNode = (): string =>
+  process.env["PI_BROWSER_NODE"] ?? ("bun" in process.versions ? "node" : process.execPath);
 
 // Detached from pi like the harness daemon, so it outlives this session; spawned from pi (not launchd) so it
 // inherits the terminal's privacy grants and can read the browser's DevToolsActivePort file.
@@ -88,22 +87,21 @@ export function spawnKeeper(): void {
 
 /** Returns the keeper's status, starting it first when it is not running. */
 export async function ensureKeeper(deps: KeeperDeps = {}): Promise<{ started: boolean; status: KeeperStatus | null }> {
-  const socketPath = deps.socketPath ?? KEEPER_SOCKET;
-  const read = deps.readStatus ?? ((p: string) => readKeeperStatus(p));
+  const read = deps.readStatus ?? (() => readKeeperStatus());
   const pause = deps.sleep ?? sleep;
-  const existing = await read(socketPath);
+  const existing = await read();
   if (existing) return { started: false, status: existing };
   (deps.spawnKeeper ?? spawnKeeper)();
   for (let i = 0; i < 20; i++) {
     await pause(250);
-    const s = await read(socketPath);
+    const s = await read();
     if (s) return { started: true, status: s };
   }
   return { started: true, status: null };
 }
 
 export function describeStatus(s: KeeperStatus | null): { level: "info" | "warning"; text: string } {
-  if (!s) return { level: "warning", text: "Browser keeper did not start; see ~/Library/Logs/pi-browser/keeper.log" };
+  if (!s) return { level: "warning", text: `Browser keeper did not start; see ${LOG_DIR}/keeper.log` };
   const allow =
     s.autoAllow === "ok"
       ? ""
@@ -153,7 +151,7 @@ export function registerBrowserKeeper(pi: ExtensionAPI, deps: KeeperDeps = {}): 
         );
         if (status.lastError) lines.push(`last error: ${status.lastError}`);
       }
-      lines.push("logs: ~/Library/Logs/pi-browser/{keeper,daemon,autoallow}.log");
+      lines.push(`logs: ${LOG_DIR}/{keeper,daemon,autoallow}.log`);
       ctx.ui.notify(lines.join("\n"), d.level);
     },
   });

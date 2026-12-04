@@ -154,16 +154,18 @@ describe("keeper.mjs", () => {
     });
     await listen(daemon, daemonSock);
 
-    keeper = spawn(process.execPath, [keeperScriptPath()], {
-      env: {
-        ...process.env,
-        HOME: dir,
-        PI_BROWSER_DAEMON_SOCKET: daemonSock,
-        PI_BROWSER_KEEPER_SOCKET: keeperSock,
-        PI_KEEPER_PORT_FILES: portFile,
-      },
-      stdio: "ignore",
-    });
+    const startKeeper = (): ChildProcess =>
+      spawn(process.execPath, [keeperScriptPath()], {
+        env: {
+          ...process.env,
+          HOME: dir,
+          PI_BROWSER_DAEMON_SOCKET: daemonSock,
+          PI_BROWSER_KEEPER_SOCKET: keeperSock,
+          PI_KEEPER_PORT_FILES: portFile,
+        },
+        stdio: "ignore",
+      });
+    keeper = startKeeper();
 
     const s = await waitFor(async () => {
       const st = await readKeeperStatus(keeperSock);
@@ -178,10 +180,7 @@ describe("keeper.mjs", () => {
     expect(after?.drops).toBe(1);
 
     // A second keeper sees the lock and exits instead of competing.
-    const second = spawn(process.execPath, [keeperScriptPath()], {
-      env: { ...process.env, HOME: dir, PI_BROWSER_DAEMON_SOCKET: daemonSock, PI_BROWSER_KEEPER_SOCKET: keeperSock, PI_KEEPER_PORT_FILES: portFile },
-      stdio: "ignore",
-    });
+    const second = startKeeper();
     const code = await new Promise<number | null>((r) => second.on("exit", r));
     expect(code).toBe(0);
 

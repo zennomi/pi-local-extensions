@@ -37,12 +37,17 @@ const PORT_FILES = (process.env.PI_KEEPER_PORT_FILES ?? join(HOME, "Library/Appl
 const FALLBACK_PORT = Number(process.env.PI_KEEPER_PORT ?? 9222);
 const AUTOALLOW_LABEL = process.env.PI_KEEPER_AUTOALLOW_LABEL ?? "com.pi.edge-autoallow";
 const AUTOALLOW_PLIST = join(HOME, "Library/LaunchAgents", `${AUTOALLOW_LABEL}.plist`);
+const AUTOALLOW_TARGET = `gui/${userInfo().uid}/${AUTOALLOW_LABEL}`;
 const CLIENT_ID = "pi-browser-keeper";
 
 const PING_MS = 20_000;            // steady-state liveness ping
 const RETRY_MS = 5_000;            // ping interval while not connected
-const PING_TIMEOUT_MS = 25_000;    // the daemon answers within its own 10s connect wait
+const DAEMON_REQUEST_TIMEOUT_MS = 20_000; // sent with each request; the daemon answers within its own 10s connect wait
+const PING_TIMEOUT_MS = 25_000;    // keeper-side cap, above DAEMON_REQUEST_TIMEOUT_MS
 const AUTOALLOW_AFTER_MS = 2_500;  // a ping still pending this long means the daemon is dialing
+const AUTOALLOW_KICK_GAP_MS = 5_000;
+// The helper scans for at most 300 s (`--timeout 300` in install-autoallow.sh's plist); past that it has exited.
+const AUTOALLOW_MAX_RUN_MS = 6 * 60_000;
 const DAEMON_SPAWN_MIN_GAP_MS = 15_000;
 const FORCED_DIAL_MIN_MS = 30_000;
 const FORCED_DIAL_MAX_MS = 5 * 60_000;
@@ -86,8 +91,9 @@ const autoAllowStatus = () => {
 };
 
 // ---------- singleton + status server ----------
-const probeSocket = (path) => new Promise((resolve) => {
-  const s = createConnection(path);
+/** True when something accepts a connection on `target` (a unix socket path or `{ host, port }`). */
+const canConnect = (target) => new Promise((resolve) => {
+  const s = createConnection(target);
   const done = (v) => { s.destroy(); resolve(v); };
   s.setTimeout(1000, () => done(false));
   s.once("connect", () => done(true));
@@ -106,7 +112,7 @@ const claimStatusSocket = async () => {
   let r = await listen();
   if (r.ok) return true;
   if (r.code !== "EADDRINUSE") { log(`cannot listen on ${KEEPER_SOCKET}: ${r.code}`); return false; }
-  if (await probeSocket(KEEPER_SOCKET)) return false; // another keeper is alive
+  if (await canConnect(KEEPER_SOCKET)) return false; // another keeper is alive
   try { if (lstatSync(KEEPER_SOCKET).isSocket()) unlinkSync(KEEPER_SOCKET); } catch { /* raced */ }
   r = await listen();
   return r.ok;
@@ -152,13 +158,7 @@ const readPort = () => {
   return null;
 };
 
-const tcpOpen = (port) => new Promise((resolve) => {
-  const s = createConnection({ host: "127.0.0.1", port });
-  const done = (v) => { s.destroy(); resolve(v); };
-  s.setTimeout(1000, () => done(false));
-  s.once("error", () => done(false));
-  s.once("connect", () => done(true));
-});
+const tcpOpen = (port) => canConnect({ host: "127.0.0.1", port });
 
 // The port file is the browser's own record; if it is gone the browser closed or debugging is off.
 const browserReachable = async () => {
@@ -171,21 +171,20 @@ const browserReachable = async () => {
 let lastKick = 0;
 const kickAutoAllow = (why) => {
   if (!existsSync(AUTOALLOW_PLIST)) return;
-  if (Date.now() - lastKick < 5_000) return;
+  if (Date.now() - lastKick < AUTOALLOW_KICK_GAP_MS) return;
   lastKick = Date.now();
-  const target = `gui/${userInfo().uid}/${AUTOALLOW_LABEL}`;
   // Without -k: starts the job if idle, no-op while it is already scanning.
-  execFile("/bin/launchctl", ["kickstart", target], (e) => {
-    if (e) log(`WARN kickstart ${target} failed (${why}): ${e.message.trim()}`);
+  execFile("/bin/launchctl", ["kickstart", AUTOALLOW_TARGET], (e) => {
+    if (e) log(`WARN kickstart ${AUTOALLOW_TARGET} failed (${why}): ${e.message.trim()}`);
     else log(`auto-allow kicked (${why})`);
   });
 };
 
 // Once the connection is back, stop a helper still scanning (it only matters while a dial is pending).
 const stopAutoAllow = () => {
-  if (lastKick === 0 || Date.now() - lastKick > 6 * 60_000) return;
+  if (lastKick === 0 || Date.now() - lastKick > AUTOALLOW_MAX_RUN_MS) return;
   lastKick = 0;
-  execFile("/bin/launchctl", ["kill", "SIGTERM", `gui/${userInfo().uid}/${AUTOALLOW_LABEL}`], () => undefined);
+  execFile("/bin/launchctl", ["kill", "SIGTERM", AUTOALLOW_TARGET], () => undefined);
 };
 
 // ---------- daemon IPC client ----------
@@ -196,15 +195,15 @@ const pending = new Map();
 
 const send = (obj) => { try { sock?.write(JSON.stringify(obj) + "\n"); } catch { /* close handler cleans up */ } };
 
-const request = (method, params = {}, timeoutMs = PING_TIMEOUT_MS) => new Promise((resolve) => {
+const request = (method) => new Promise((resolve) => {
   if (!sock || !state.daemonRegistered) { resolve({ ok: false, error: "keeper not registered with daemon" }); return; }
   const id = nextId++;
-  const timer = setTimeout(() => { pending.delete(id); resolve({ ok: false, error: `keeper timeout ${timeoutMs}ms` }); }, timeoutMs);
+  const timer = setTimeout(() => { pending.delete(id); resolve({ ok: false, error: `keeper timeout ${PING_TIMEOUT_MS}ms` }); }, PING_TIMEOUT_MS);
   pending.set(id, (msg) => {
     clearTimeout(timer);
     resolve(msg.error ? { ok: false, error: msg.error.message } : { ok: true, result: msg.result });
   });
-  send({ type: "request", id, method, params, timeoutMs: 20_000 });
+  send({ type: "request", id, method, params: {}, timeoutMs: DAEMON_REQUEST_TIMEOUT_MS });
 });
 
 const onLine = (line) => {
