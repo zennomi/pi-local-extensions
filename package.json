@@ -9,10 +9,11 @@
       "./extensions/browser-keeper/index.ts",
       "./extensions/cliproxy-tool-alias/index.ts",
       "./extensions/export-open/index.ts",
-      "./extensions/local-file-links/index.ts"
+      "./extensions/local-file-links/index.ts",
+      "./extensions/plannotator-terminal-browser/index.ts"
     ]
   },
-  "description": "Personal collection of local pi extensions (web fetch, browser keeper, ...)",
+  "description": "Personal collection of local pi extensions (web fetch, browser keeper, plannotator terminal-browser, ...)",
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",

@@ -1,0 +1,259 @@
+#!/usr/bin/env node
+// Plannotator browser launcher: opens a Plannotator web UI in terminal-browser inside Rex.
+//
+// Plannotator runs `PLANNOTATOR_BROWSER <url>` (detached, with Pi's environment). This script
+// opens `terminal-browser open <url>` in a new Rex pane to the right of the Pi pane (REX_BLOCK), or
+// in a new Rex tab when that pane is narrower than PI_PLANNOTATOR_TB_NARROW_COLS (default 160).
+// The opened block is recorded per URL so the Pi extension can close it when the review ends.
+// Any failure falls back to the browser Plannotator would have used without this launcher.
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { accessSync, constants, realpathSync } from "node:fs";
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const DEFAULT_NARROW_COLS = 160;
+export const PANE_LABEL = "Plannotator";
+export const PREVIOUS_BROWSER_ENV = "PI_PLANNOTATOR_TB_PREVIOUS_BROWSER";
+export const NARROW_COLS_ENV = "PI_PLANNOTATOR_TB_NARROW_COLS";
+export const REGISTRY_DIR_ENV = "PI_PLANNOTATOR_TB_DIR";
+const COMMAND_TIMEOUT_MS = 5000;
+
+// Same "open nothing" values as Plannotator's browser-intent.ts.
+const BROWSER_NONE_VALUES = new Set(["none", "false", "0", "off", "no", "true", "1", ":"]);
+const BROWSER_ENV_NOOP_VALUES = new Set(["true", "false", "none", ":", "0", "1"]);
+
+export function launcherPath() {
+  return fileURLToPath(import.meta.url);
+}
+
+function realpathOrSelf(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** True when `value` (a PLANNOTATOR_BROWSER setting) points at this launcher. */
+export function isLauncher(value) {
+  if (!value || !value.trim()) return false;
+  return realpathOrSelf(value.trim()) === realpathOrSelf(launcherPath());
+}
+
+/** Absolute path of an executable on PATH, or undefined. */
+export function findOnPath(command, env = process.env) {
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, command);
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // keep looking
+    }
+  }
+  return undefined;
+}
+
+export function narrowCols(env = process.env) {
+  const value = Number.parseInt(env[NARROW_COLS_ENV] ?? "", 10);
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_NARROW_COLS;
+}
+
+/** "split" when the Pi pane is at least `narrow` columns wide; "tab" when narrower or unknown. */
+export function chooseLayout(columns, narrow = DEFAULT_NARROW_COLS) {
+  return typeof columns === "number" && Number.isFinite(columns) && columns >= narrow ? "split" : "tab";
+}
+
+export function buildRexArgs(layout, anchor, terminalBrowser, url) {
+  const program = ["--", terminalBrowser, "open", url];
+  if (layout === "split") {
+    return ["split", "-b", anchor, "--split=right", "--label", PANE_LABEL, "--json", ...program];
+  }
+  return ["window", "new", PANE_LABEL, "--json", ...program];
+}
+
+/** Columns from `rex block call -b BLOCK size` output. */
+export function parseSize(stdout) {
+  try {
+    const columns = JSON.parse(stdout)?.columns;
+    return typeof columns === "number" ? columns : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Block (and window, for a tab) from `rex split --json` / `rex window new --json` output. */
+export function parseCreated(stdout) {
+  try {
+    const data = JSON.parse(stdout);
+    const blockId = data?.block_ids?.[0];
+    if (typeof blockId !== "string" || !blockId) return undefined;
+    return typeof data.window_id === "string" ? { blockId, windowId: data.window_id } : { blockId };
+  } catch {
+    return undefined;
+  }
+}
+
+export function registryDir(env = process.env, uid = process.getuid?.() ?? "user") {
+  return env[REGISTRY_DIR_ENV] || join(tmpdir(), `pi-plannotator-tb-${uid}`);
+}
+
+export function registryPath(url, dir = registryDir()) {
+  return join(dir, `${createHash("sha256").update(url).digest("hex").slice(0, 16)}.json`);
+}
+
+export async function readRecord(url, dir = registryDir()) {
+  try {
+    const record = JSON.parse(await readFile(registryPath(url, dir), "utf8"));
+    return record && record.url === url && typeof record.blockId === "string" ? record : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function writeRecord(record, dir = registryDir()) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(registryPath(record.url, dir), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+}
+
+export async function removeRecord(url, dir = registryDir()) {
+  await rm(registryPath(url, dir), { force: true });
+}
+
+/**
+ * What Plannotator would have launched without this launcher (mirrors openBrowser in
+ * @plannotator/pi-extension/server/network.ts). Undefined means "open nothing".
+ */
+export function fallbackCommand(url, { previous, browser, platform = process.platform } = {}) {
+  const prev = previous?.trim();
+  if (prev && !isLauncher(prev)) {
+    if (BROWSER_NONE_VALUES.has(prev.toLowerCase())) return undefined;
+    if (platform === "darwin" && !(prev.includes("/") && !prev.endsWith(".app"))) {
+      return { command: "open", args: ["-a", prev, url] };
+    }
+    return { command: prev, args: [url] };
+  }
+  const shared = browser?.trim();
+  if (shared && !BROWSER_ENV_NOOP_VALUES.has(shared.toLowerCase()) && !isLauncher(shared)) {
+    return { command: shared, args: [url] };
+  }
+  if (platform === "darwin") return { command: "open", args: [url] };
+  if (platform === "win32") return { command: "cmd.exe", args: ["/c", "start", "", url] };
+  return { command: "xdg-open", args: [url] };
+}
+
+/** Run a command; never rejects. */
+export function runCommand(command, args, { env = process.env, timeout = COMMAND_TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    execFile(command, args, { env, timeout, encoding: "utf8" }, (error, stdout, stderr) => {
+      const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
+      resolve({ code, stdout: stdout ?? "", stderr: stderr || (error ? error.message : "") });
+    });
+  });
+}
+
+function rexBinary(env) {
+  return findOnPath("rex", env) ?? "rex";
+}
+
+/**
+ * Open `url` in terminal-browser inside Rex. Reuses (focuses) a still-open pane for the same URL.
+ * Throws when Rex cannot create the pane.
+ */
+export async function openInRex(url, { env = process.env, run = runCommand, terminalBrowser, rex } = {}) {
+  const anchor = env.REX_BLOCK;
+  if (!anchor) throw new Error("REX_BLOCK is not set");
+  const tb = terminalBrowser ?? findOnPath("terminal-browser", env);
+  if (!tb) throw new Error("terminal-browser is not on PATH");
+  const rexBin = rex ?? rexBinary(env);
+  const dir = registryDir(env);
+  const opts = { env };
+
+  const existing = await readRecord(url, dir);
+  if (existing) {
+    const alive = await run(rexBin, ["block", "inspect", existing.blockId], opts);
+    if (alive.code === 0 && (await run(rexBin, ["block", "focus", existing.blockId], opts)).code === 0) {
+      return { action: "focused", record: existing };
+    }
+    await removeRecord(url, dir);
+  }
+
+  const size = await run(rexBin, ["block", "call", "-b", anchor, "size"], opts);
+  const layout = chooseLayout(size.code === 0 ? parseSize(size.stdout) : undefined, narrowCols(env));
+  const created = await run(rexBin, buildRexArgs(layout, anchor, tb, url), opts);
+  if (created.code !== 0) throw new Error(`rex ${layout === "split" ? "split" : "window new"} failed: ${created.stderr.trim()}`);
+  const ids = parseCreated(created.stdout);
+  if (!ids) throw new Error(`unexpected rex output: ${created.stdout.trim()}`);
+  const record = { url, layout, ...ids, anchor, createdAt: new Date().toISOString() };
+  await writeRecord(record, dir);
+  return { action: "opened", record };
+}
+
+/** Close the pane/tab opened for `url`, if any. Never throws. Returns true when a record existed. */
+export async function closeForUrl(url, { env = process.env, run = runCommand, rex } = {}) {
+  const dir = registryDir(env);
+  const record = await readRecord(url, dir);
+  if (!record) return false;
+  // Closing the block (not the window) never takes down panes the user added to a tab;
+  // Rex removes a tab once its last block closes.
+  await run(rex ?? rexBinary(env), ["block", "close", record.blockId], { env });
+  await removeRecord(url, dir).catch(() => undefined);
+  return true;
+}
+
+async function log(message, env = process.env) {
+  const dir = registryDir(env);
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await appendFile(join(dir, "launcher.log"), `${new Date().toISOString()} ${message}\n`, { mode: 0o600 });
+  } catch {
+    // logging is best effort
+  }
+}
+
+function spawnFallback(url, env) {
+  const target = fallbackCommand(url, { previous: env[PREVIOUS_BROWSER_ENV], browser: env.BROWSER });
+  if (!target) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const child = spawn(target.command, target.args, { detached: true, stdio: "ignore", env });
+    child.once("spawn", () => {
+      child.unref();
+      resolve(true);
+    });
+    child.once("error", (error) => {
+      void log(`fallback ${target.command} failed: ${error.message}`, env);
+      resolve(false);
+    });
+  });
+}
+
+export async function main(argv = process.argv, env = process.env) {
+  const url = argv[2];
+  if (!url) {
+    process.stderr.write("usage: launcher.mjs <url>\n");
+    return 2;
+  }
+  try {
+    await openInRex(url, { env });
+    return 0;
+  } catch (error) {
+    await log(`terminal-browser unavailable for ${url}: ${error instanceof Error ? error.message : String(error)}`, env);
+    return (await spawnFallback(url, env)) ? 0 : 1;
+  }
+}
+
+const invokedDirectly = (() => {
+  try {
+    return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(launcherPath());
+  } catch {
+    return false;
+  }
+})();
+
+if (invokedDirectly) {
+  main().then((code) => process.exit(code));
+}

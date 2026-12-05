@@ -11,6 +11,7 @@ independent and can be loaded or disabled separately.
 | [cliproxy-tool-alias](./extensions/cliproxy-tool-alias/README.md) | `extensions/cliproxy-tool-alias/index.ts` | Restores tool names that CLIProxyAPI Claude cloaking leaves aliased (`zebra_write` → `write`) |
 | [export-open](./extensions/export-open/README.md) | `extensions/export-open/index.ts` | `/export-open`: exports session HTML to `/tmp` using Pi's exporter, then opens it in the default browser |
 | [local-file-links](./extensions/local-file-links/README.md) | `extensions/local-file-links/index.ts` | Makes workspace-relative Markdown links clickable in fullscreen |
+| [plannotator-terminal-browser](./extensions/plannotator-terminal-browser/README.md) | `extensions/plannotator-terminal-browser/index.ts` | Opens Plannotator web UIs in terminal-browser inside Rex: right split, or a new tab when the pane is narrow; closes it when the review ends |
 
 ## Layout
 

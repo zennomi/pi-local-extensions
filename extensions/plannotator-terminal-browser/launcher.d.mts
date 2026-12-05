@@ -1,0 +1,56 @@
+export type Layout = "split" | "tab";
+
+export interface RunResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type Run = (
+  command: string,
+  args: string[],
+  options?: { env?: NodeJS.ProcessEnv; timeout?: number },
+) => Promise<RunResult>;
+
+export interface PaneRecord {
+  url: string;
+  layout: Layout;
+  blockId: string;
+  windowId?: string;
+  anchor: string;
+  createdAt: string;
+}
+
+export const DEFAULT_NARROW_COLS: number;
+export const PANE_LABEL: string;
+export const PREVIOUS_BROWSER_ENV: string;
+export const NARROW_COLS_ENV: string;
+export const REGISTRY_DIR_ENV: string;
+
+export function launcherPath(): string;
+export function isLauncher(value: string | undefined): boolean;
+export function findOnPath(command: string, env?: NodeJS.ProcessEnv): string | undefined;
+export function narrowCols(env?: NodeJS.ProcessEnv): number;
+export function chooseLayout(columns: number | undefined, narrow?: number): Layout;
+export function buildRexArgs(layout: Layout, anchor: string, terminalBrowser: string, url: string): string[];
+export function parseSize(stdout: string): number | undefined;
+export function parseCreated(stdout: string): { blockId: string; windowId?: string } | undefined;
+export function registryDir(env?: NodeJS.ProcessEnv, uid?: number | string): string;
+export function registryPath(url: string, dir?: string): string;
+export function readRecord(url: string, dir?: string): Promise<PaneRecord | undefined>;
+export function writeRecord(record: PaneRecord, dir?: string): Promise<void>;
+export function removeRecord(url: string, dir?: string): Promise<void>;
+export function fallbackCommand(
+  url: string,
+  options?: { previous?: string; browser?: string; platform?: NodeJS.Platform },
+): { command: string; args: string[] } | undefined;
+export const runCommand: Run;
+export function openInRex(
+  url: string,
+  options?: { env?: NodeJS.ProcessEnv; run?: Run; terminalBrowser?: string; rex?: string },
+): Promise<{ action: "opened" | "focused"; record: PaneRecord }>;
+export function closeForUrl(
+  url: string,
+  options?: { env?: NodeJS.ProcessEnv; run?: Run; rex?: string },
+): Promise<boolean>;
+export function main(argv?: string[], env?: NodeJS.ProcessEnv): Promise<number>;
