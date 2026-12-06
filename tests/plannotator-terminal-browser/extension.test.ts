@@ -94,7 +94,7 @@ describe("plannotator-terminal-browser extension", () => {
     const t = setup();
     t.handlers.session_start({}, t.ctx());
     const url = "http://localhost:19432/";
-    await writeRecord({ url, layout: "split", blockId: "block:tb", anchor: "block:pi", createdAt: "x" }, t.dir);
+    await writeRecord({ url, layout: "right", blockId: "block:tb", anchor: "block:pi", createdAt: "x" }, t.dir);
     t.events["plannotator:session-opened"]({ url, piSessionId: "session-1", action: "plan-review" });
     t.events["plannotator:session-closed"]({ url, outcome: "approved" });
     await vi.waitFor(async () => expect(await readRecord(url, t.dir)).toBeUndefined());

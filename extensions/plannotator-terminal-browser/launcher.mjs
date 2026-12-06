@@ -3,7 +3,9 @@
 //
 // Plannotator runs `PLANNOTATOR_BROWSER <url>` (detached, with Pi's environment). This script
 // opens `terminal-browser open <url>` in a new Rex pane to the right of the Pi pane (REX_BLOCK), or
-// in a new Rex tab when that pane is narrower than PI_PLANNOTATOR_TB_NARROW_COLS (default 160).
+// below it when that pane is narrower than PI_PLANNOTATOR_TB_NARROW_COLS (default 160).
+// It always splits inside the Pi pane's window: a new Rex window (tab) is created and made active
+// on the server, but Rex apps keep showing their current tab, so the review would stay invisible.
 // The opened block is recorded per URL so the Pi extension can close it when the review ends.
 // Any failure falls back to the browser Plannotator would have used without this launcher.
 import { execFile, spawn } from "node:child_process";
@@ -63,17 +65,14 @@ export function narrowCols(env = process.env) {
   return Number.isFinite(value) && value > 0 ? value : DEFAULT_NARROW_COLS;
 }
 
-/** "split" when the Pi pane is at least `narrow` columns wide; "tab" when narrower or unknown. */
+/** "right" when the Pi pane is at least `narrow` columns wide; "below" when narrower or unknown. */
 export function chooseLayout(columns, narrow = DEFAULT_NARROW_COLS) {
-  return typeof columns === "number" && Number.isFinite(columns) && columns >= narrow ? "split" : "tab";
+  return typeof columns === "number" && Number.isFinite(columns) && columns >= narrow ? "right" : "below";
 }
 
 export function buildRexArgs(layout, anchor, terminalBrowser, url) {
-  const program = ["--", terminalBrowser, "open", url];
-  if (layout === "split") {
-    return ["split", "-b", anchor, "--split=right", "--label", PANE_LABEL, "--json", ...program];
-  }
-  return ["window", "new", PANE_LABEL, "--json", ...program];
+  const direction = layout === "right" ? "right" : "below";
+  return ["split", "-b", anchor, `--split=${direction}`, "--label", PANE_LABEL, "--json", "--", terminalBrowser, "open", url];
 }
 
 /** Columns from `rex block call -b BLOCK size` output. */
@@ -86,7 +85,7 @@ export function parseSize(stdout) {
   }
 }
 
-/** Block (and window, for a tab) from `rex split --json` / `rex window new --json` output. */
+/** Block (and window, when reported) from `rex split --json` output. */
 export function parseCreated(stdout) {
   try {
     const data = JSON.parse(stdout);
@@ -185,7 +184,7 @@ export async function openInRex(url, { env = process.env, run = runCommand, term
   const size = await run(rexBin, ["block", "call", "-b", anchor, "size"], opts);
   const layout = chooseLayout(size.code === 0 ? parseSize(size.stdout) : undefined, narrowCols(env));
   const created = await run(rexBin, buildRexArgs(layout, anchor, tb, url), opts);
-  if (created.code !== 0) throw new Error(`rex ${layout === "split" ? "split" : "window new"} failed: ${created.stderr.trim()}`);
+  if (created.code !== 0) throw new Error(`rex split --split=${layout} failed: ${created.stderr.trim()}`);
   const ids = parseCreated(created.stdout);
   if (!ids) throw new Error(`unexpected rex output: ${created.stdout.trim()}`);
   const record = { url, layout, ...ids, anchor, createdAt: new Date().toISOString() };
@@ -198,8 +197,8 @@ export async function closeForUrl(url, { env = process.env, run = runCommand, re
   const dir = registryDir(env);
   const record = await readRecord(url, dir);
   if (!record) return false;
-  // Closing the block (not the window) never takes down panes the user added to a tab;
-  // Rex removes a tab once its last block closes.
+  // Close only the block: never the window, which also holds the Pi pane (or, for records from
+  // older versions that opened a tab, possibly panes the user added). Rex drops an empty tab.
   await run(rex ?? rexBinary(env), ["block", "close", record.blockId], { env });
   await removeRecord(url, dir).catch(() => undefined);
   return true;

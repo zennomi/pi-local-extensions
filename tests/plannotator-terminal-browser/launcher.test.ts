@@ -45,13 +45,13 @@ function fakeRex(responses: Record<string, RunResult>) {
 }
 
 describe("layout", () => {
-  it("splits at the threshold and opens a tab below it or when the width is unknown", () => {
-    expect(chooseLayout(160)).toBe("split");
-    expect(chooseLayout(164)).toBe("split");
-    expect(chooseLayout(159)).toBe("tab");
-    expect(chooseLayout(undefined)).toBe("tab");
-    expect(chooseLayout(Number.NaN)).toBe("tab");
-    expect(chooseLayout(150, 120)).toBe("split");
+  it("splits right at the threshold and below it or when the width is unknown", () => {
+    expect(chooseLayout(160)).toBe("right");
+    expect(chooseLayout(164)).toBe("right");
+    expect(chooseLayout(159)).toBe("below");
+    expect(chooseLayout(undefined)).toBe("below");
+    expect(chooseLayout(Number.NaN)).toBe("below");
+    expect(chooseLayout(150, 120)).toBe("right");
   });
 
   it("reads the threshold from the environment", () => {
@@ -74,16 +74,19 @@ describe("layout", () => {
 
 describe("rex argv", () => {
   it("splits right of the Pi pane", () => {
-    expect(buildRexArgs("split", "block:pi", "/bin/tb", URL_A)).toEqual([
+    expect(buildRexArgs("right", "block:pi", "/bin/tb", URL_A)).toEqual([
       "split", "-b", "block:pi", "--split=right", "--label", "Plannotator", "--json",
       "--", "/bin/tb", "open", URL_A,
     ]);
   });
 
-  it("opens a new tab", () => {
-    expect(buildRexArgs("tab", "block:pi", "/bin/tb", URL_A)).toEqual([
-      "window", "new", "Plannotator", "--json", "--", "/bin/tb", "open", URL_A,
+  it("splits below the Pi pane, never in a new tab the Rex app would not show", () => {
+    const args = buildRexArgs("below", "block:pi", "/bin/tb", URL_A);
+    expect(args).toEqual([
+      "split", "-b", "block:pi", "--split=below", "--label", "Plannotator", "--json",
+      "--", "/bin/tb", "open", URL_A,
     ]);
+    expect(args).not.toContain("window");
   });
 });
 
@@ -142,29 +145,29 @@ describe("openInRex", () => {
     expect(calls[1][0]).toBe("split");
     expect(await readRecord(URL_A, env.PI_PLANNOTATOR_TB_DIR)).toMatchObject({
       url: URL_A,
-      layout: "split",
+      layout: "right",
       blockId: "block:tb",
       anchor: "block:pi",
     });
   });
 
-  it("opens a tab when the pane is narrow or its size is unknown", async () => {
+  it("splits below when the pane is narrow or its size is unknown", async () => {
     for (const size of [ok('{"columns":159}'), fail()]) {
       const env = tempEnv();
       const { run, calls } = fakeRex({
         "block call": size,
-        "window new": ok('{"window_id":"window:w","block_ids":["block:tb"]}'),
+        split: ok('{"anchor_id":"block:pi","block_ids":["block:tb"]}'),
       });
       await openInRex(URL_A, { env, run, terminalBrowser: "/bin/tb", rex: "rex" });
-      expect(calls[1].slice(0, 2)).toEqual(["window", "new"]);
-      expect(await readRecord(URL_A, env.PI_PLANNOTATOR_TB_DIR)).toMatchObject({ layout: "tab", windowId: "window:w" });
+      expect(calls[1].slice(0, 4)).toEqual(["split", "-b", "block:pi", "--split=below"]);
+      expect(await readRecord(URL_A, env.PI_PLANNOTATOR_TB_DIR)).toMatchObject({ layout: "below", blockId: "block:tb" });
     }
   });
 
   it("focuses a still-open pane instead of opening another", async () => {
     const env = tempEnv();
     await writeRecord(
-      { url: URL_A, layout: "split", blockId: "block:old", anchor: "block:pi", createdAt: "x" },
+      { url: URL_A, layout: "right", blockId: "block:old", anchor: "block:pi", createdAt: "x" },
       env.PI_PLANNOTATOR_TB_DIR,
     );
     const { run, calls } = fakeRex({ "block inspect": ok("{}"), "block focus": ok() });
@@ -176,7 +179,7 @@ describe("openInRex", () => {
   it("replaces a stale record whose pane is gone", async () => {
     const env = tempEnv();
     await writeRecord(
-      { url: URL_A, layout: "split", blockId: "block:old", anchor: "block:pi", createdAt: "x" },
+      { url: URL_A, layout: "right", blockId: "block:old", anchor: "block:pi", createdAt: "x" },
       env.PI_PLANNOTATOR_TB_DIR,
     );
     const { run } = fakeRex({
@@ -204,7 +207,7 @@ describe("closeForUrl", () => {
   it("closes the recorded block and forgets it", async () => {
     const env = tempEnv();
     await writeRecord(
-      { url: URL_A, layout: "tab", blockId: "block:tb", windowId: "window:w", anchor: "block:pi", createdAt: "x" },
+      { url: URL_A, layout: "below", blockId: "block:tb", anchor: "block:pi", createdAt: "x" },
       env.PI_PLANNOTATOR_TB_DIR,
     );
     const { run, calls } = fakeRex({ "block close": ok() });
@@ -219,7 +222,7 @@ describe("closeForUrl", () => {
     expect(await closeForUrl(URL_A, { env, run, rex: "rex" })).toBe(false);
     expect(calls).toEqual([]);
     await writeRecord(
-      { url: URL_A, layout: "split", blockId: "block:tb", anchor: "block:pi", createdAt: "x" },
+      { url: URL_A, layout: "right", blockId: "block:tb", anchor: "block:pi", createdAt: "x" },
       env.PI_PLANNOTATOR_TB_DIR,
     );
     expect(await closeForUrl(URL_A, { env, run, rex: "rex" })).toBe(true);

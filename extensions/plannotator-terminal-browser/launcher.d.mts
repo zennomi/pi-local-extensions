@@ -1,4 +1,4 @@
-export type Layout = "split" | "tab";
+export type Layout = "right" | "below";
 
 export interface RunResult {
   code: number;

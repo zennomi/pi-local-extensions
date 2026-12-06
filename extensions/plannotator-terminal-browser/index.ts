@@ -12,7 +12,7 @@ import {
 
 /**
  * Routes every Plannotator web UI (plan review, code review, annotate, ...) to terminal-browser in Rex:
- * a pane to the right of Pi's pane, or a new tab when Pi's pane is narrow. The pane closes when the
+ * a pane to the right of Pi's pane, or below it when Pi's pane is narrow. The pane closes when the
  * review ends. Only interactive Pi sessions inside Rex are affected.
  */
 
@@ -142,7 +142,7 @@ export function registerPlannotatorTerminalBrowser(pi: ExtensionAPI, deps: Deps 
       const last = globalCache[cacheKey]?.lastUrl;
       current.ui.notify(
         active
-          ? `Plannotator → terminal-browser: right split when this pane has ≥ ${narrowCols(env)} columns, else a new tab.${last ? ` Open review: ${last}` : ""}`
+          ? `Plannotator → terminal-browser: right split when this pane has ≥ ${narrowCols(env)} columns, else a split below.${last ? ` Open review: ${last}` : ""}`
           : "Plannotator uses its original browser setting. /plannotator-tb on to enable.",
         "info",
       );
