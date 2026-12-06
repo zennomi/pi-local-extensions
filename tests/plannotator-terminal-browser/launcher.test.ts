@@ -13,7 +13,6 @@ import {
   parseCreated,
   parseSize,
   readRecord,
-  registryPath,
   writeRecord,
   type Run,
   type RunResult,
@@ -38,7 +37,7 @@ function fakeRex(responses: Record<string, RunResult>) {
   const calls: string[][] = [];
   const run = vi.fn<Run>(async (_command, args) => {
     calls.push(args);
-    const key = args[0] === "block" ? `block ${args[1]}` : args[0] === "window" ? `window ${args[1]}` : args[0];
+    const key = args[0] === "block" ? `block ${args[1]}` : args[0];
     return responses[key] ?? fail(`unexpected ${args.join(" ")}`);
   });
   return { run, calls };
@@ -64,10 +63,6 @@ describe("layout", () => {
     expect(parseSize('{"columns":164,"rows":57}')).toBe(164);
     expect(parseSize("nope")).toBeUndefined();
     expect(parseCreated('{"anchor_id":"a","block_ids":["block:x"]}')).toEqual({ blockId: "block:x" });
-    expect(parseCreated('{"window_id":"window:w","block_ids":["block:x"]}')).toEqual({
-      blockId: "block:x",
-      windowId: "window:w",
-    });
     expect(parseCreated('{"block_ids":[]}')).toBeUndefined();
   });
 });
@@ -81,20 +76,20 @@ describe("rex argv", () => {
   });
 
   it("splits below the Pi pane, never in a new tab the Rex app would not show", () => {
-    const args = buildRexArgs("below", "block:pi", "/bin/tb", URL_A);
-    expect(args).toEqual([
+    expect(buildRexArgs("below", "block:pi", "/bin/tb", URL_A)).toEqual([
       "split", "-b", "block:pi", "--split=below", "--label", "Plannotator", "--json",
       "--", "/bin/tb", "open", URL_A,
     ]);
-    expect(args).not.toContain("window");
   });
 });
 
 describe("registry", () => {
-  it("uses a stable per-URL path", () => {
-    expect(registryPath(URL_A, "/d")).toBe(registryPath(URL_A, "/d"));
-    expect(registryPath(URL_A, "/d")).not.toBe(registryPath("http://localhost:19433/", "/d"));
-    expect(registryPath(URL_A, "/d")).toMatch(/^\/d\/[0-9a-f]{16}\.json$/);
+  it("keeps one record per URL", async () => {
+    const dir = tempEnv().PI_PLANNOTATOR_TB_DIR;
+    const record = { url: URL_A, layout: "right" as const, blockId: "block:tb", anchor: "block:pi", createdAt: "x" };
+    await writeRecord(record, dir);
+    expect(await readRecord(URL_A, dir)).toEqual(record);
+    expect(await readRecord("http://localhost:19433/", dir)).toBeUndefined();
   });
 });
 

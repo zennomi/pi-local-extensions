@@ -60,6 +60,10 @@ export function findOnPath(command, env = process.env) {
   return undefined;
 }
 
+export function findTerminalBrowser(env = process.env) {
+  return findOnPath("terminal-browser", env);
+}
+
 export function narrowCols(env = process.env) {
   const value = Number.parseInt(env[NARROW_COLS_ENV] ?? "", 10);
   return Number.isFinite(value) && value > 0 ? value : DEFAULT_NARROW_COLS;
@@ -70,9 +74,9 @@ export function chooseLayout(columns, narrow = DEFAULT_NARROW_COLS) {
   return typeof columns === "number" && Number.isFinite(columns) && columns >= narrow ? "right" : "below";
 }
 
+/** `layout` doubles as the `rex split --split=` direction. */
 export function buildRexArgs(layout, anchor, terminalBrowser, url) {
-  const direction = layout === "right" ? "right" : "below";
-  return ["split", "-b", anchor, `--split=${direction}`, "--label", PANE_LABEL, "--json", "--", terminalBrowser, "open", url];
+  return ["split", "-b", anchor, `--split=${layout}`, "--label", PANE_LABEL, "--json", "--", terminalBrowser, "open", url];
 }
 
 /** Columns from `rex block call -b BLOCK size` output. */
@@ -85,13 +89,11 @@ export function parseSize(stdout) {
   }
 }
 
-/** Block (and window, when reported) from `rex split --json` output. */
+/** The new block from `rex split --json` output. */
 export function parseCreated(stdout) {
   try {
-    const data = JSON.parse(stdout);
-    const blockId = data?.block_ids?.[0];
-    if (typeof blockId !== "string" || !blockId) return undefined;
-    return typeof data.window_id === "string" ? { blockId, windowId: data.window_id } : { blockId };
+    const blockId = JSON.parse(stdout)?.block_ids?.[0];
+    return typeof blockId === "string" && blockId ? { blockId } : undefined;
   } catch {
     return undefined;
   }
@@ -101,7 +103,7 @@ export function registryDir(env = process.env, uid = process.getuid?.() ?? "user
   return env[REGISTRY_DIR_ENV] || join(tmpdir(), `pi-plannotator-tb-${uid}`);
 }
 
-export function registryPath(url, dir = registryDir()) {
+function registryPath(url, dir = registryDir()) {
   return join(dir, `${createHash("sha256").update(url).digest("hex").slice(0, 16)}.json`);
 }
 
@@ -166,7 +168,7 @@ function rexBinary(env) {
 export async function openInRex(url, { env = process.env, run = runCommand, terminalBrowser, rex } = {}) {
   const anchor = env.REX_BLOCK;
   if (!anchor) throw new Error("REX_BLOCK is not set");
-  const tb = terminalBrowser ?? findOnPath("terminal-browser", env);
+  const tb = terminalBrowser ?? findTerminalBrowser(env);
   if (!tb) throw new Error("terminal-browser is not on PATH");
   const rexBin = rex ?? rexBinary(env);
   const dir = registryDir(env);
@@ -192,7 +194,7 @@ export async function openInRex(url, { env = process.env, run = runCommand, term
   return { action: "opened", record };
 }
 
-/** Close the pane/tab opened for `url`, if any. Never throws. Returns true when a record existed. */
+/** Close the pane opened for `url`, if any. Never throws. Returns true when a record existed. */
 export async function closeForUrl(url, { env = process.env, run = runCommand, rex } = {}) {
   const dir = registryDir(env);
   const record = await readRecord(url, dir);

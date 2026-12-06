@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   closeForUrl,
-  findOnPath,
+  findTerminalBrowser as findTerminalBrowserOnPath,
   isLauncher,
   launcherPath,
   narrowCols,
@@ -41,7 +41,7 @@ export function ineligibleReason(
 export function registerPlannotatorTerminalBrowser(pi: ExtensionAPI, deps: Deps = {}): void {
   const env = deps.env ?? process.env;
   const run = deps.run ?? runCommand;
-  const findTerminalBrowser = deps.findTerminalBrowser ?? ((e: NodeJS.ProcessEnv) => findOnPath("terminal-browser", e));
+  const findTerminalBrowser = deps.findTerminalBrowser ?? findTerminalBrowserOnPath;
   const launcher = launcherPath();
 
   let ctx: ExtensionContext | undefined;

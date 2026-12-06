@@ -7,11 +7,11 @@ review, annotate, archive) in [terminal-browser](https://terminal-browser.com/) 
 - Pi's pane (`REX_BLOCK`) is **≥ 160 columns** → a new pane splits to its **right**.
 - Narrower (or its width can't be read) → a new pane splits **below** it.
 - The review ends (approve, feedback, close) → that pane closes.
+- Reopening the same review URL focuses its pane instead of opening another one.
 
 It never opens a new Rex tab: `rex window new` makes the tab active on the server, but the Rex app
 keeps showing its current tab, so the review would load where nobody sees it. A split in the Pi
 pane's own window is always on screen.
-- Reopening the same review URL focuses its pane instead of opening another one.
 
 Replaces the old `plannotator-herdr` bridge (Herdr + `plannotator-tui`).
 
