@@ -4,8 +4,8 @@ Opens every [Plannotator](https://github.com/backnotprop/plannotator) web UI (pl
 review, annotate, archive) in [terminal-browser](https://terminal-browser.com/) inside
 [Rex](https://www.superlogical.com/rex/docs/what-is-rex), instead of the system browser.
 
-- Pi's pane (`REX_BLOCK`) is **≥ 160 columns** → a new pane splits to its **right**.
-- Narrower (or its width can't be read) → a new pane splits **below** it.
+- Pi's pane (`REX_BLOCK`) is **wider than it is tall** → the preview opens to its **right**.
+- The pane is square, taller than wide, or its dimensions are unknown → the preview opens **below** it.
 - The review ends (approve, feedback, close) → that pane closes.
 - Reopening the same review URL focuses its pane instead of opening another one.
 
@@ -20,7 +20,8 @@ Replaces the old `plannotator-herdr` bridge (Herdr + `plannotator-tui`).
 `index.ts` sets `PLANNOTATOR_BROWSER` to `launcher.mjs` in interactive Pi sessions running inside a
 Rex pane with `terminal-browser` on `PATH`. Plannotator then runs `launcher.mjs <url>`, which:
 
-1. reads the Pi pane width with `rex block call -b $REX_BLOCK size`;
+1. reads the pane size with `rex block call -b $REX_BLOCK size` and compares `columns × cell_width_px`
+   with `rows × cell_height_px` (terminal cells are not square);
 2. runs `rex split -b $REX_BLOCK --split=right|below -- terminal-browser open <url>`;
 3. records the new block in `$TMPDIR/pi-plannotator-tb-<uid>/<hash(url)>.json`.
 
@@ -43,7 +44,7 @@ Outside Rex, in print/RPC mode, or without terminal-browser, nothing changes.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PI_PLANNOTATOR_TB_NARROW_COLS` | `160` | Pane width below which the pane splits below instead of right |
+| `PI_PLANNOTATOR_TB_NARROW_COLS` | unset | Override the aspect ratio rule: split right at or above this positive column count, below otherwise |
 | `PI_PLANNOTATOR_TB_DIR` | `$TMPDIR/pi-plannotator-tb-<uid>` | Pane records and `launcher.log` |
 
 ## Manual test

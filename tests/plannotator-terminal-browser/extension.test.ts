@@ -101,6 +101,16 @@ describe("plannotator-terminal-browser extension", () => {
     expect(t.run).toHaveBeenCalledWith(expect.any(String), ["block", "close", "block:tb"], expect.anything());
   });
 
+  it("reports the active split rule in /plannotator-tb status", async () => {
+    const t = setup();
+    t.handlers.session_start({}, t.ctx());
+    await t.command()("status", t.ctx());
+    expect(t.notify).toHaveBeenLastCalledWith(expect.stringContaining("wider than it is tall"), "info");
+    t.env.PI_PLANNOTATOR_TB_NARROW_COLS = "180";
+    await t.command()("status", t.ctx());
+    expect(t.notify).toHaveBeenLastCalledWith(expect.stringContaining("≥ 180 columns"), "info");
+  });
+
   it("toggles with /plannotator-tb on|off and reopens the last review", async () => {
     const t = setup();
     t.handlers.session_start({}, t.ctx());

@@ -2,8 +2,8 @@
 // Plannotator browser launcher: opens a Plannotator web UI in terminal-browser inside Rex.
 //
 // Plannotator runs `PLANNOTATOR_BROWSER <url>` (detached, with Pi's environment). This script
-// opens `terminal-browser open <url>` in a new Rex pane to the right of the Pi pane (REX_BLOCK), or
-// below it when that pane is narrower than PI_PLANNOTATOR_TB_NARROW_COLS (default 160).
+// opens `terminal-browser open <url>` to the right of the Pi pane (REX_BLOCK) when it is wider
+// than tall, or below it otherwise. An explicit PI_PLANNOTATOR_TB_NARROW_COLS overrides this rule.
 // It always splits inside the Pi pane's window: a new Rex window (tab) is created and made active
 // on the server, but Rex apps keep showing their current tab, so the review would stay invisible.
 // The opened block is recorded per URL so the Pi extension can close it when the review ends.
@@ -16,7 +16,6 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const DEFAULT_NARROW_COLS = 160;
 export const PANE_LABEL = "Plannotator";
 export const PREVIOUS_BROWSER_ENV = "PI_PLANNOTATOR_TB_PREVIOUS_BROWSER";
 export const NARROW_COLS_ENV = "PI_PLANNOTATOR_TB_NARROW_COLS";
@@ -65,13 +64,15 @@ export function findTerminalBrowser(env = process.env) {
 }
 
 export function narrowCols(env = process.env) {
-  const value = Number.parseInt(env[NARROW_COLS_ENV] ?? "", 10);
-  return Number.isFinite(value) && value > 0 ? value : DEFAULT_NARROW_COLS;
+  const value = Number(env[NARROW_COLS_ENV]);
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-/** "right" when the Pi pane is at least `narrow` columns wide; "below" when narrower or unknown. */
-export function chooseLayout(columns, narrow = DEFAULT_NARROW_COLS) {
-  return typeof columns === "number" && Number.isFinite(columns) && columns >= narrow ? "right" : "below";
+export function chooseLayout(size, narrow) {
+  if (!size) return "below";
+  if (narrow !== undefined) return size.columns >= narrow ? "right" : "below";
+  if (!size.widthPx || !size.heightPx) return "below";
+  return size.widthPx > size.heightPx ? "right" : "below";
 }
 
 /** `layout` doubles as the `rex split --split=` direction. */
@@ -79,11 +80,14 @@ export function buildRexArgs(layout, anchor, terminalBrowser, url) {
   return ["split", "-b", anchor, `--split=${layout}`, "--label", PANE_LABEL, "--json", "--", terminalBrowser, "open", url];
 }
 
-/** Columns from `rex block call -b BLOCK size` output. */
+/** Compare pixels, not character counts: terminal cells are usually taller than wide. */
 export function parseSize(stdout) {
   try {
-    const columns = JSON.parse(stdout)?.columns;
-    return typeof columns === "number" ? columns : undefined;
+    const { columns, rows, cell_width_px, cell_height_px } = JSON.parse(stdout);
+    if (!Number.isSafeInteger(columns) || columns <= 0) return undefined;
+    // A column count alone is still usable with an explicit threshold.
+    if (![rows, cell_width_px, cell_height_px].every((n) => Number.isFinite(n) && n > 0)) return { columns };
+    return { columns, widthPx: columns * cell_width_px, heightPx: rows * cell_height_px };
   } catch {
     return undefined;
   }

@@ -12,7 +12,7 @@ import {
 
 /**
  * Routes every Plannotator web UI (plan review, code review, annotate, ...) to terminal-browser in Rex:
- * a pane to the right of Pi's pane, or below it when Pi's pane is narrow. The pane closes when the
+ * a pane to the right when Pi's pane is wider than tall, or below otherwise. The pane closes when the
  * review ends. Only interactive Pi sessions inside Rex are affected.
  */
 
@@ -140,9 +140,11 @@ export function registerPlannotatorTerminalBrowser(pi: ExtensionAPI, deps: Deps 
         return;
       }
       const last = globalCache[cacheKey]?.lastUrl;
+      const narrow = narrowCols(env);
+      const rule = narrow === undefined ? "is wider than it is tall" : `has ≥ ${narrow} columns`;
       current.ui.notify(
         active
-          ? `Plannotator → terminal-browser: right split when this pane has ≥ ${narrowCols(env)} columns, else a split below.${last ? ` Open review: ${last}` : ""}`
+          ? `Plannotator → terminal-browser: split right when this pane ${rule}, otherwise below.${last ? ` Open review: ${last}` : ""}`
           : "Plannotator uses its original browser setting. /plannotator-tb on to enable.",
         "info",
       );

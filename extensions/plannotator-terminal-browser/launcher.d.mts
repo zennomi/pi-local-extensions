@@ -20,7 +20,12 @@ export interface PaneRecord {
   createdAt: string;
 }
 
-export const DEFAULT_NARROW_COLS: number;
+export interface PaneSize {
+  columns: number;
+  widthPx?: number;
+  heightPx?: number;
+}
+
 export const PANE_LABEL: string;
 export const PREVIOUS_BROWSER_ENV: string;
 export const NARROW_COLS_ENV: string;
@@ -30,10 +35,10 @@ export function launcherPath(): string;
 export function isLauncher(value: string | undefined): boolean;
 export function findOnPath(command: string, env?: NodeJS.ProcessEnv): string | undefined;
 export function findTerminalBrowser(env?: NodeJS.ProcessEnv): string | undefined;
-export function narrowCols(env?: NodeJS.ProcessEnv): number;
-export function chooseLayout(columns: number | undefined, narrow?: number): Layout;
+export function narrowCols(env?: NodeJS.ProcessEnv): number | undefined;
+export function chooseLayout(size: PaneSize | undefined, narrow?: number): Layout;
 export function buildRexArgs(layout: Layout, anchor: string, terminalBrowser: string, url: string): string[];
-export function parseSize(stdout: string): number | undefined;
+export function parseSize(stdout: string): PaneSize | undefined;
 export function parseCreated(stdout: string): { blockId: string } | undefined;
 export function registryDir(env?: NodeJS.ProcessEnv, uid?: number | string): string;
 export function readRecord(url: string, dir?: string): Promise<PaneRecord | undefined>;

@@ -44,24 +44,39 @@ function fakeRex(responses: Record<string, RunResult>) {
 }
 
 describe("layout", () => {
-  it("splits right at the threshold and below it or when the width is unknown", () => {
-    expect(chooseLayout(160)).toBe("right");
-    expect(chooseLayout(164)).toBe("right");
-    expect(chooseLayout(159)).toBe("below");
-    expect(chooseLayout(undefined)).toBe("below");
-    expect(chooseLayout(Number.NaN)).toBe("below");
-    expect(chooseLayout(150, 120)).toBe("right");
+  it("splits right only when the pane is wider than tall in pixels", () => {
+    const wide = parseSize('{"columns":141,"rows":51,"cell_width_px":19,"cell_height_px":39}');
+    expect(wide).toEqual({ columns: 141, widthPx: 2679, heightPx: 1989 });
+    expect(chooseLayout(wide)).toBe("right");
+    expect(chooseLayout(parseSize('{"columns":100,"rows":50,"cell_width_px":10,"cell_height_px":20}'))).toBe("below");
+    expect(chooseLayout(parseSize('{"columns":180,"rows":100,"cell_width_px":10,"cell_height_px":20}'))).toBe("below");
   });
 
-  it("reads the threshold from the environment", () => {
-    expect(narrowCols({})).toBe(160);
-    expect(narrowCols({ PI_PLANNOTATOR_TB_NARROW_COLS: "200" })).toBe(200);
-    expect(narrowCols({ PI_PLANNOTATOR_TB_NARROW_COLS: "junk" })).toBe(160);
+  it("splits below when Rex cannot provide valid dimensions", () => {
+    for (const output of [
+      "nope",
+      '{"columns":200,"rows":50}',
+      '{"columns":200,"cell_width_px":10,"cell_height_px":20}',
+      '{"columns":200,"rows":50,"cell_width_px":10,"cell_height_px":0}',
+      '{"columns":200,"rows":-1,"cell_width_px":10,"cell_height_px":20}',
+      '{"columns":"200","rows":50,"cell_width_px":10,"cell_height_px":20}',
+    ]) {
+      expect(chooseLayout(parseSize(output))).toBe("below");
+    }
   });
 
-  it("parses rex output", () => {
-    expect(parseSize('{"columns":164,"rows":57}')).toBe(164);
-    expect(parseSize("nope")).toBeUndefined();
+  it("only overrides the aspect ratio with an explicit positive column threshold", () => {
+    expect(narrowCols({})).toBeUndefined();
+    expect(narrowCols({ PI_PLANNOTATOR_TB_NARROW_COLS: "junk" })).toBeUndefined();
+    expect(narrowCols({ PI_PLANNOTATOR_TB_NARROW_COLS: "0" })).toBeUndefined();
+    const threshold = narrowCols({ PI_PLANNOTATOR_TB_NARROW_COLS: "200" });
+    expect(threshold).toBe(200);
+    expect(chooseLayout(parseSize('{"columns":200}'), threshold)).toBe("right");
+    expect(chooseLayout({ columns: 199, widthPx: 1990, heightPx: 800 }, threshold)).toBe("below");
+    expect(chooseLayout(undefined, threshold)).toBe("below");
+  });
+
+  it("parses the created block", () => {
     expect(parseCreated('{"anchor_id":"a","block_ids":["block:x"]}')).toEqual({ blockId: "block:x" });
     expect(parseCreated('{"block_ids":[]}')).toBeUndefined();
   });
@@ -131,13 +146,13 @@ describe("openInRex", () => {
   it("splits right in a wide pane and records the block", async () => {
     const env = tempEnv();
     const { run, calls } = fakeRex({
-      "block call": ok('{"columns":164}'),
+      "block call": ok('{"columns":141,"rows":51,"cell_width_px":19,"cell_height_px":39}'),
       split: ok('{"anchor_id":"block:pi","block_ids":["block:tb"]}'),
     });
     const result = await openInRex(URL_A, { env, run, terminalBrowser: "/bin/tb", rex: "rex" });
     expect(result.action).toBe("opened");
     expect(calls[0]).toEqual(["block", "call", "-b", "block:pi", "size"]);
-    expect(calls[1][0]).toBe("split");
+    expect(calls[1].slice(0, 4)).toEqual(["split", "-b", "block:pi", "--split=right"]);
     expect(await readRecord(URL_A, env.PI_PLANNOTATOR_TB_DIR)).toMatchObject({
       url: URL_A,
       layout: "right",
@@ -146,8 +161,8 @@ describe("openInRex", () => {
     });
   });
 
-  it("splits below when the pane is narrow or its size is unknown", async () => {
-    for (const size of [ok('{"columns":159}'), fail()]) {
+  it("splits below when the pane is tall or its size is unknown", async () => {
+    for (const size of [ok('{"columns":180,"rows":100,"cell_width_px":10,"cell_height_px":20}'), fail()]) {
       const env = tempEnv();
       const { run, calls } = fakeRex({
         "block call": size,
