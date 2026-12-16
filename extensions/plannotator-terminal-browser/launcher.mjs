@@ -63,9 +63,13 @@ export function findTerminalBrowser(env = process.env) {
   return findOnPath("terminal-browser", env);
 }
 
+function isColumnCount(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
 export function narrowCols(env = process.env) {
   const value = Number(env[NARROW_COLS_ENV]);
-  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  return isColumnCount(value) ? value : undefined;
 }
 
 export function chooseLayout(size, narrow) {
@@ -84,7 +88,7 @@ export function buildRexArgs(layout, anchor, terminalBrowser, url) {
 export function parseSize(stdout) {
   try {
     const { columns, rows, cell_width_px, cell_height_px } = JSON.parse(stdout);
-    if (!Number.isSafeInteger(columns) || columns <= 0) return undefined;
+    if (!isColumnCount(columns)) return undefined;
     // A column count alone is still usable with an explicit threshold.
     if (![rows, cell_width_px, cell_height_px].every((n) => Number.isFinite(n) && n > 0)) return { columns };
     return { columns, widthPx: columns * cell_width_px, heightPx: rows * cell_height_px };

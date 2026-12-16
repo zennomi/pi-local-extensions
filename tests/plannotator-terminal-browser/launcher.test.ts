@@ -19,6 +19,8 @@ import {
 } from "../../extensions/plannotator-terminal-browser/launcher.mjs";
 
 const URL_A = "http://localhost:19432/";
+const WIDE_PANE = '{"columns":141,"rows":51,"cell_width_px":19,"cell_height_px":39}';
+const TALL_PANE = '{"columns":180,"rows":100,"cell_width_px":10,"cell_height_px":20}';
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
 const fail = (stderr = "boom"): RunResult => ({ code: 1, stdout: "", stderr });
 
@@ -45,11 +47,11 @@ function fakeRex(responses: Record<string, RunResult>) {
 
 describe("layout", () => {
   it("splits right only when the pane is wider than tall in pixels", () => {
-    const wide = parseSize('{"columns":141,"rows":51,"cell_width_px":19,"cell_height_px":39}');
+    const wide = parseSize(WIDE_PANE);
     expect(wide).toEqual({ columns: 141, widthPx: 2679, heightPx: 1989 });
     expect(chooseLayout(wide)).toBe("right");
     expect(chooseLayout(parseSize('{"columns":100,"rows":50,"cell_width_px":10,"cell_height_px":20}'))).toBe("below");
-    expect(chooseLayout(parseSize('{"columns":180,"rows":100,"cell_width_px":10,"cell_height_px":20}'))).toBe("below");
+    expect(chooseLayout(parseSize(TALL_PANE))).toBe("below");
   });
 
   it("splits below when Rex cannot provide valid dimensions", () => {
@@ -143,35 +145,26 @@ describe("fallback", () => {
 });
 
 describe("openInRex", () => {
-  it("splits right in a wide pane and records the block", async () => {
+  it.each([
+    { pane: "wide", size: ok(WIDE_PANE), layout: "right" },
+    { pane: "tall", size: ok(TALL_PANE), layout: "below" },
+    { pane: "unknown", size: fail(), layout: "below" },
+  ])("splits $layout and records the block ($pane pane)", async ({ size, layout }) => {
     const env = tempEnv();
     const { run, calls } = fakeRex({
-      "block call": ok('{"columns":141,"rows":51,"cell_width_px":19,"cell_height_px":39}'),
+      "block call": size,
       split: ok('{"anchor_id":"block:pi","block_ids":["block:tb"]}'),
     });
     const result = await openInRex(URL_A, { env, run, terminalBrowser: "/bin/tb", rex: "rex" });
     expect(result.action).toBe("opened");
     expect(calls[0]).toEqual(["block", "call", "-b", "block:pi", "size"]);
-    expect(calls[1].slice(0, 4)).toEqual(["split", "-b", "block:pi", "--split=right"]);
+    expect(calls[1].slice(0, 4)).toEqual(["split", "-b", "block:pi", `--split=${layout}`]);
     expect(await readRecord(URL_A, env.PI_PLANNOTATOR_TB_DIR)).toMatchObject({
       url: URL_A,
-      layout: "right",
+      layout,
       blockId: "block:tb",
       anchor: "block:pi",
     });
-  });
-
-  it("splits below when the pane is tall or its size is unknown", async () => {
-    for (const size of [ok('{"columns":180,"rows":100,"cell_width_px":10,"cell_height_px":20}'), fail()]) {
-      const env = tempEnv();
-      const { run, calls } = fakeRex({
-        "block call": size,
-        split: ok('{"anchor_id":"block:pi","block_ids":["block:tb"]}'),
-      });
-      await openInRex(URL_A, { env, run, terminalBrowser: "/bin/tb", rex: "rex" });
-      expect(calls[1].slice(0, 4)).toEqual(["split", "-b", "block:pi", "--split=below"]);
-      expect(await readRecord(URL_A, env.PI_PLANNOTATOR_TB_DIR)).toMatchObject({ layout: "below", blockId: "block:tb" });
-    }
   });
 
   it("focuses a still-open pane instead of opening another", async () => {
