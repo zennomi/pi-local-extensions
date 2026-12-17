@@ -30,6 +30,8 @@ export const PANE_LABEL: string;
 export const PREVIOUS_BROWSER_ENV: string;
 export const NARROW_COLS_ENV: string;
 export const REGISTRY_DIR_ENV: string;
+export const DISPLAY_SCALE_ENV: string;
+export const DISPLAY_SCALE_SCRIPT: string;
 
 export function launcherPath(): string;
 export function isLauncher(value: string | undefined): boolean;
@@ -37,7 +39,19 @@ export function findOnPath(command: string, env?: NodeJS.ProcessEnv): string | u
 export function findTerminalBrowser(env?: NodeJS.ProcessEnv): string | undefined;
 export function narrowCols(env?: NodeJS.ProcessEnv): number | undefined;
 export function chooseLayout(size: PaneSize | undefined, narrow?: number): Layout;
-export function buildRexArgs(layout: Layout, anchor: string, terminalBrowser: string, url: string): string[];
+export function buildRexArgs(
+  layout: Layout,
+  anchor: string,
+  terminalBrowser: string,
+  url: string,
+  displayScale?: number,
+): string[];
+export function parseDisplayScale(stdout: string): number | undefined;
+export function detectDisplayScale(options?: {
+  env?: NodeJS.ProcessEnv;
+  run?: Run;
+  platform?: NodeJS.Platform;
+}): Promise<number | undefined>;
 export function parseSize(stdout: string): PaneSize | undefined;
 export function parseCreated(stdout: string): { blockId: string } | undefined;
 export function registryDir(env?: NodeJS.ProcessEnv, uid?: number | string): string;
@@ -51,7 +65,7 @@ export function fallbackCommand(
 export const runCommand: Run;
 export function openInRex(
   url: string,
-  options?: { env?: NodeJS.ProcessEnv; run?: Run; terminalBrowser?: string; rex?: string },
+  options?: { env?: NodeJS.ProcessEnv; run?: Run; terminalBrowser?: string; rex?: string; platform?: NodeJS.Platform },
 ): Promise<{ action: "opened" | "focused"; record: PaneRecord }>;
 export function closeForUrl(
   url: string,

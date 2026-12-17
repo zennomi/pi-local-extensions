@@ -6,11 +6,13 @@ import {
   buildRexArgs,
   chooseLayout,
   closeForUrl,
+  detectDisplayScale,
   fallbackCommand,
   launcherPath,
   narrowCols,
   openInRex,
   parseCreated,
+  parseDisplayScale,
   parseSize,
   readRecord,
   writeRecord,
@@ -34,10 +36,11 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** Fake `rex` keyed by subcommand. */
+/** Fake `rex` keyed by subcommand; `osascript` (display scale lookup) is keyed by its name. */
 function fakeRex(responses: Record<string, RunResult>) {
   const calls: string[][] = [];
-  const run = vi.fn<Run>(async (_command, args) => {
+  const run = vi.fn<Run>(async (command, args) => {
+    if (command === "osascript") return responses.osascript ?? fail("no osascript");
     calls.push(args);
     const key = args[0] === "block" ? `block ${args[1]}` : args[0];
     return responses[key] ?? fail(`unexpected ${args.join(" ")}`);
@@ -97,6 +100,41 @@ describe("rex argv", () => {
       "split", "-b", "block:pi", "--split=below", "--label", "Plannotator", "--json",
       "--", "/bin/tb", "open", URL_A,
     ]);
+  });
+});
+
+describe("display scale", () => {
+  it("passes the scale to terminal-browser only when known", () => {
+    expect(buildRexArgs("right", "block:pi", "/bin/tb", URL_A, 1)).toEqual([
+      "split", "-b", "block:pi", "--split=right", "--label", "Plannotator", "--json",
+      "--env", "PIXEL_DISPLAY_SCALE=1", "--", "/bin/tb", "open", URL_A,
+    ]);
+    expect(buildRexArgs("right", "block:pi", "/bin/tb", URL_A, undefined)).not.toContain("--env");
+  });
+
+  it("parses only a plausible positive scale", () => {
+    expect(parseDisplayScale("2\n")).toBe(2);
+    expect(parseDisplayScale("1.5")).toBe(1.5);
+    for (const output of ["", "\n", "0", "-1", "abc", "100"]) expect(parseDisplayScale(output)).toBeUndefined();
+  });
+
+  it("asks macOS for the Rex window's display", async () => {
+    const run = vi.fn<Run>(async () => ok("1\n"));
+    expect(await detectDisplayScale({ env: {}, run, platform: "darwin" })).toBe(1);
+    const [command, args] = run.mock.calls[0];
+    expect(command).toBe("osascript");
+    expect(args.slice(0, 3)).toEqual(["-l", "JavaScript", "-e"]);
+    expect(args.at(-1)).toBe("Rex");
+  });
+
+  it("leaves terminal-browser's guess alone off macOS, with an explicit scale, or on failure", async () => {
+    const run = vi.fn<Run>(async () => ok("2"));
+    expect(await detectDisplayScale({ env: {}, run, platform: "linux" })).toBeUndefined();
+    expect(await detectDisplayScale({ env: { PIXEL_DISPLAY_SCALE: "2" }, run, platform: "darwin" })).toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+    expect(await detectDisplayScale({ env: {}, run: async () => fail(), platform: "darwin" })).toBeUndefined();
+    // Single-scale setups or no Rex window on screen: the script prints nothing.
+    expect(await detectDisplayScale({ env: {}, run: async () => ok(""), platform: "darwin" })).toBeUndefined();
   });
 });
 
@@ -165,6 +203,24 @@ describe("openInRex", () => {
       blockId: "block:tb",
       anchor: "block:pi",
     });
+  });
+
+  it("opens terminal-browser at the scale of the display showing Rex", async () => {
+    const env = tempEnv();
+    const { run, calls } = fakeRex({
+      osascript: ok("1\n"),
+      "block call": ok(WIDE_PANE),
+      split: ok('{"block_ids":["block:tb"]}'),
+    });
+    await openInRex(URL_A, { env, run, terminalBrowser: "/bin/tb", rex: "rex", platform: "darwin" });
+    expect(calls[1]).toEqual(buildRexArgs("right", "block:pi", "/bin/tb", URL_A, 1));
+  });
+
+  it("still opens when the display scale is unknown", async () => {
+    const env = tempEnv();
+    const { run, calls } = fakeRex({ "block call": ok(WIDE_PANE), split: ok('{"block_ids":["block:tb"]}') });
+    await openInRex(URL_A, { env, run, terminalBrowser: "/bin/tb", rex: "rex", platform: "darwin" });
+    expect(calls[1]).toEqual(buildRexArgs("right", "block:pi", "/bin/tb", URL_A));
   });
 
   it("focuses a still-open pane instead of opening another", async () => {

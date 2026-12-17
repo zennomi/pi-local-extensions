@@ -7,6 +7,9 @@
 // It always splits inside the Pi pane's window: a new Rex window (tab) is created and made active
 // on the server, but Rex apps keep showing their current tab, so the review would stay invisible.
 // The opened block is recorded per URL so the Pi extension can close it when the review ends.
+// On macOS with mixed display scales it also passes the scale of the display showing Rex: on its
+// own, terminal-browser takes the scale of the display under the mouse cursor, so the page is
+// zoomed 2x on a non-Retina display whenever the cursor happens to be on the Retina one.
 // Any failure falls back to the browser Plannotator would have used without this launcher.
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -20,7 +23,39 @@ export const PANE_LABEL = "Plannotator";
 export const PREVIOUS_BROWSER_ENV = "PI_PLANNOTATOR_TB_PREVIOUS_BROWSER";
 export const NARROW_COLS_ENV = "PI_PLANNOTATOR_TB_NARROW_COLS";
 export const REGISTRY_DIR_ENV = "PI_PLANNOTATOR_TB_DIR";
+export const DISPLAY_SCALE_ENV = "PIXEL_DISPLAY_SCALE";
+const REX_APP_OWNER = "Rex";
 const COMMAND_TIMEOUT_MS = 5000;
+
+/**
+ * JXA: backing scale factor of the display holding most of the frontmost Rex app window, or ""
+ * when all displays share one scale (terminal-browser's own guess is then right) or no Rex window
+ * is on screen. terminal-browser cannot find that window itself: it looks among its process
+ * ancestors, but Rex Server (not the Rex app) spawns it.
+ */
+export const DISPLAY_SCALE_SCRIPT = `
+ObjC.import("AppKit");
+ObjC.import("CoreGraphics");
+function run(argv) {
+  const screens = $.NSScreen.screens.js.map((s) => ({ frame: s.frame, scale: Number(s.backingScaleFactor) }));
+  if (new Set(screens.map((s) => s.scale)).size < 2) return "";
+  const windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(
+    $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0))) || [];
+  const win = windows.find((w) => w.kCGWindowLayer === 0 && w.kCGWindowOwnerName === argv[0]);
+  if (!win) return "";
+  const b = win.kCGWindowBounds;
+  // NSScreen frames start bottom-left of the primary display, window bounds top-left.
+  const primaryHeight = screens[0].frame.size.height;
+  let best = "", bestArea = 0;
+  for (const { frame, scale } of screens) {
+    const top = primaryHeight - frame.origin.y - frame.size.height;
+    const w = Math.min(b.X + b.Width, frame.origin.x + frame.size.width) - Math.max(b.X, frame.origin.x);
+    const h = Math.min(b.Y + b.Height, top + frame.size.height) - Math.max(b.Y, top);
+    if (w > 0 && h > 0 && w * h > bestArea) [best, bestArea] = [String(scale), w * h];
+  }
+  return best;
+}
+`;
 
 // Same "open nothing" values as Plannotator's browser-intent.ts.
 const BROWSER_NONE_VALUES = new Set(["none", "false", "0", "off", "no", "true", "1", ":"]);
@@ -80,8 +115,25 @@ export function chooseLayout(size, narrow) {
 }
 
 /** `layout` doubles as the `rex split --split=` direction. */
-export function buildRexArgs(layout, anchor, terminalBrowser, url) {
-  return ["split", "-b", anchor, `--split=${layout}`, "--label", PANE_LABEL, "--json", "--", terminalBrowser, "open", url];
+export function buildRexArgs(layout, anchor, terminalBrowser, url, displayScale) {
+  const scaleEnv = displayScale === undefined ? [] : ["--env", `${DISPLAY_SCALE_ENV}=${displayScale}`];
+  return [
+    "split", "-b", anchor, `--split=${layout}`, "--label", PANE_LABEL, "--json", ...scaleEnv,
+    "--", terminalBrowser, "open", url,
+  ];
+}
+
+export function parseDisplayScale(stdout) {
+  const value = Number(stdout.trim());
+  return stdout.trim() && Number.isFinite(value) && value > 0 && value <= 8 ? value : undefined;
+}
+
+/** Scale of the display showing Rex, when terminal-browser would otherwise guess it. Never throws. */
+export async function detectDisplayScale({ env = process.env, run = runCommand, platform = process.platform } = {}) {
+  // An explicit setting wins; elsewhere terminal-browser's guess is all there is.
+  if (platform !== "darwin" || env[DISPLAY_SCALE_ENV]) return undefined;
+  const result = await run("osascript", ["-l", "JavaScript", "-e", DISPLAY_SCALE_SCRIPT, REX_APP_OWNER], { env });
+  return result.code === 0 ? parseDisplayScale(result.stdout) : undefined;
 }
 
 /** Compare pixels, not character counts: terminal cells are usually taller than wide. */
@@ -173,7 +225,7 @@ function rexBinary(env) {
  * Open `url` in terminal-browser inside Rex. Reuses (focuses) a still-open pane for the same URL.
  * Throws when Rex cannot create the pane.
  */
-export async function openInRex(url, { env = process.env, run = runCommand, terminalBrowser, rex } = {}) {
+export async function openInRex(url, { env = process.env, run = runCommand, terminalBrowser, rex, platform } = {}) {
   const anchor = env.REX_BLOCK;
   if (!anchor) throw new Error("REX_BLOCK is not set");
   const tb = terminalBrowser ?? findTerminalBrowser(env);
@@ -191,9 +243,12 @@ export async function openInRex(url, { env = process.env, run = runCommand, term
     await removeRecord(url, dir);
   }
 
-  const size = await run(rexBin, ["block", "call", "-b", anchor, "size"], opts);
+  const [size, displayScale] = await Promise.all([
+    run(rexBin, ["block", "call", "-b", anchor, "size"], opts),
+    detectDisplayScale({ env, run, platform }).catch(() => undefined),
+  ]);
   const layout = chooseLayout(size.code === 0 ? parseSize(size.stdout) : undefined, narrowCols(env));
-  const created = await run(rexBin, buildRexArgs(layout, anchor, tb, url), opts);
+  const created = await run(rexBin, buildRexArgs(layout, anchor, tb, url, displayScale), opts);
   if (created.code !== 0) throw new Error(`rex split --split=${layout} failed: ${created.stderr.trim()}`);
   const ids = parseCreated(created.stdout);
   if (!ids) throw new Error(`unexpected rex output: ${created.stdout.trim()}`);

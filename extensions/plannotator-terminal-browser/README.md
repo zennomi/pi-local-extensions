@@ -22,8 +22,14 @@ Rex pane with `terminal-browser` on `PATH`. Plannotator then runs `launcher.mjs 
 
 1. reads the pane size with `rex block call -b $REX_BLOCK size` and compares `columns × cell_width_px`
    with `rows × cell_height_px` (terminal cells are not square);
-2. runs `rex split -b $REX_BLOCK --split=right|below -- terminal-browser open <url>`;
-3. records the new block in `$TMPDIR/pi-plannotator-tb-<uid>/<hash(url)>.json`.
+2. on macOS with displays of different scales, finds the display holding most of the Rex app window
+   (`osascript` JXA) and passes its scale as `PIXEL_DISPLAY_SCALE`. Without it terminal-browser uses
+   the scale of the display under the mouse cursor, so a review opened while the cursor is on a
+   Retina display renders 2x zoomed on a non-Retina one. terminal-browser cannot correct this itself:
+   it looks for the terminal window among its process ancestors, and Rex Server, not the Rex app,
+   spawns it. An existing `PIXEL_DISPLAY_SCALE` is left alone;
+3. runs `rex split -b $REX_BLOCK --split=right|below [--env PIXEL_DISPLAY_SCALE=<n>] -- terminal-browser open <url>`;
+4. records the new block in `$TMPDIR/pi-plannotator-tb-<uid>/<hash(url)>.json`.
 
 On `plannotator:session-closed` the extension runs `rex block close` for the recorded block. Any
 launcher failure falls back to the browser Plannotator would otherwise use (the previous
@@ -46,6 +52,7 @@ Outside Rex, in print/RPC mode, or without terminal-browser, nothing changes.
 |---|---|---|
 | `PI_PLANNOTATOR_TB_NARROW_COLS` | unset | Override the aspect ratio rule: split right at or above this positive column count, below otherwise |
 | `PI_PLANNOTATOR_TB_DIR` | `$TMPDIR/pi-plannotator-tb-<uid>` | Pane records and `launcher.log` |
+| `PIXEL_DISPLAY_SCALE` | detected | terminal-browser's page scale; when set, the launcher does not detect it |
 
 ## Manual test
 
