@@ -30,8 +30,6 @@ export const PANE_LABEL: string;
 export const PREVIOUS_BROWSER_ENV: string;
 export const NARROW_COLS_ENV: string;
 export const REGISTRY_DIR_ENV: string;
-export const DISPLAY_SCALE_ENV: string;
-export const DISPLAY_SCALE_SCRIPT: string;
 
 export function launcherPath(): string;
 export function isLauncher(value: string | undefined): boolean;

@@ -87,12 +87,18 @@ describe("layout", () => {
   });
 });
 
+const RIGHT_SPLIT_ARGS = [
+  "split", "-b", "block:pi", "--split=right", "--label", "Plannotator", "--json",
+  "--", "/bin/tb", "open", URL_A,
+];
+const SCALED_RIGHT_SPLIT_ARGS = [
+  "split", "-b", "block:pi", "--split=right", "--label", "Plannotator", "--json",
+  "--env", "PIXEL_DISPLAY_SCALE=1", "--", "/bin/tb", "open", URL_A,
+];
+
 describe("rex argv", () => {
   it("splits right of the Pi pane", () => {
-    expect(buildRexArgs("right", "block:pi", "/bin/tb", URL_A)).toEqual([
-      "split", "-b", "block:pi", "--split=right", "--label", "Plannotator", "--json",
-      "--", "/bin/tb", "open", URL_A,
-    ]);
+    expect(buildRexArgs("right", "block:pi", "/bin/tb", URL_A)).toEqual(RIGHT_SPLIT_ARGS);
   });
 
   it("splits below the Pi pane, never in a new tab the Rex app would not show", () => {
@@ -105,10 +111,7 @@ describe("rex argv", () => {
 
 describe("display scale", () => {
   it("passes the scale to terminal-browser only when known", () => {
-    expect(buildRexArgs("right", "block:pi", "/bin/tb", URL_A, 1)).toEqual([
-      "split", "-b", "block:pi", "--split=right", "--label", "Plannotator", "--json",
-      "--env", "PIXEL_DISPLAY_SCALE=1", "--", "/bin/tb", "open", URL_A,
-    ]);
+    expect(buildRexArgs("right", "block:pi", "/bin/tb", URL_A, 1)).toEqual(SCALED_RIGHT_SPLIT_ARGS);
     expect(buildRexArgs("right", "block:pi", "/bin/tb", URL_A, undefined)).not.toContain("--env");
   });
 
@@ -121,10 +124,12 @@ describe("display scale", () => {
   it("asks macOS for the Rex window's display", async () => {
     const run = vi.fn<Run>(async () => ok("1\n"));
     expect(await detectDisplayScale({ env: {}, run, platform: "darwin" })).toBe(1);
-    const [command, args] = run.mock.calls[0];
-    expect(command).toBe("osascript");
-    expect(args.slice(0, 3)).toEqual(["-l", "JavaScript", "-e"]);
-    expect(args.at(-1)).toBe("Rex");
+    expect(run).toHaveBeenNthCalledWith(
+      1,
+      "osascript",
+      ["-l", "JavaScript", "-e", expect.stringMatching(/\S/), "Rex"],
+      expect.anything(),
+    );
   });
 
   it("leaves terminal-browser's guess alone off macOS, with an explicit scale, or on failure", async () => {
@@ -205,22 +210,19 @@ describe("openInRex", () => {
     });
   });
 
-  it("opens terminal-browser at the scale of the display showing Rex", async () => {
-    const env = tempEnv();
+  it.each([
+    { scale: "known", lookup: ok("1\n"), expected: SCALED_RIGHT_SPLIT_ARGS },
+    { scale: "unknown", lookup: fail(), expected: RIGHT_SPLIT_ARGS },
+  ])("opens terminal-browser when the display scale is $scale", async ({ lookup, expected }) => {
     const { run, calls } = fakeRex({
-      osascript: ok("1\n"),
+      osascript: lookup,
       "block call": ok(WIDE_PANE),
       split: ok('{"block_ids":["block:tb"]}'),
     });
-    await openInRex(URL_A, { env, run, terminalBrowser: "/bin/tb", rex: "rex", platform: "darwin" });
-    expect(calls[1]).toEqual(buildRexArgs("right", "block:pi", "/bin/tb", URL_A, 1));
-  });
-
-  it("still opens when the display scale is unknown", async () => {
-    const env = tempEnv();
-    const { run, calls } = fakeRex({ "block call": ok(WIDE_PANE), split: ok('{"block_ids":["block:tb"]}') });
-    await openInRex(URL_A, { env, run, terminalBrowser: "/bin/tb", rex: "rex", platform: "darwin" });
-    expect(calls[1]).toEqual(buildRexArgs("right", "block:pi", "/bin/tb", URL_A));
+    const result = await openInRex(URL_A, { env: tempEnv(), run, terminalBrowser: "/bin/tb", rex: "rex", platform: "darwin" });
+    expect(result.action).toBe("opened");
+    expect(calls[1]).toEqual(expected);
+    expect(run).toHaveBeenCalledWith("rex", expected, expect.anything());
   });
 
   it("focuses a still-open pane instead of opening another", async () => {

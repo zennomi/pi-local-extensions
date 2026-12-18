@@ -23,7 +23,8 @@ export const PANE_LABEL = "Plannotator";
 export const PREVIOUS_BROWSER_ENV = "PI_PLANNOTATOR_TB_PREVIOUS_BROWSER";
 export const NARROW_COLS_ENV = "PI_PLANNOTATOR_TB_NARROW_COLS";
 export const REGISTRY_DIR_ENV = "PI_PLANNOTATOR_TB_DIR";
-export const DISPLAY_SCALE_ENV = "PIXEL_DISPLAY_SCALE";
+const DISPLAY_SCALE_ENV = "PIXEL_DISPLAY_SCALE";
+const MAX_DISPLAY_SCALE = 8;
 const REX_APP_OWNER = "Rex";
 const COMMAND_TIMEOUT_MS = 5000;
 
@@ -33,9 +34,15 @@ const COMMAND_TIMEOUT_MS = 5000;
  * is on screen. terminal-browser cannot find that window itself: it looks among its process
  * ancestors, but Rex Server (not the Rex app) spawns it.
  */
-export const DISPLAY_SCALE_SCRIPT = `
+const DISPLAY_SCALE_SCRIPT = `
 ObjC.import("AppKit");
 ObjC.import("CoreGraphics");
+
+function overlap(startA, lengthA, startB, lengthB) {
+  const end = Math.min(startA + lengthA, startB + lengthB);
+  return Math.max(0, end - Math.max(startA, startB));
+}
+
 function run(argv) {
   const screens = $.NSScreen.screens.js.map((s) => ({ frame: s.frame, scale: Number(s.backingScaleFactor) }));
   if (new Set(screens.map((s) => s.scale)).size < 2) return "";
@@ -43,17 +50,22 @@ function run(argv) {
     $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0))) || [];
   const win = windows.find((w) => w.kCGWindowLayer === 0 && w.kCGWindowOwnerName === argv[0]);
   if (!win) return "";
-  const b = win.kCGWindowBounds;
+  const bounds = win.kCGWindowBounds;
   // NSScreen frames start bottom-left of the primary display, window bounds top-left.
   const primaryHeight = screens[0].frame.size.height;
-  let best = "", bestArea = 0;
+  let bestScale = "";
+  let bestArea = 0;
   for (const { frame, scale } of screens) {
     const top = primaryHeight - frame.origin.y - frame.size.height;
-    const w = Math.min(b.X + b.Width, frame.origin.x + frame.size.width) - Math.max(b.X, frame.origin.x);
-    const h = Math.min(b.Y + b.Height, top + frame.size.height) - Math.max(b.Y, top);
-    if (w > 0 && h > 0 && w * h > bestArea) [best, bestArea] = [String(scale), w * h];
+    const width = overlap(bounds.X, bounds.Width, frame.origin.x, frame.size.width);
+    const height = overlap(bounds.Y, bounds.Height, top, frame.size.height);
+    const area = width * height;
+    if (area > bestArea) {
+      bestScale = String(scale);
+      bestArea = area;
+    }
   }
-  return best;
+  return bestScale;
 }
 `;
 
@@ -124,8 +136,8 @@ export function buildRexArgs(layout, anchor, terminalBrowser, url, displayScale)
 }
 
 export function parseDisplayScale(stdout) {
-  const value = Number(stdout.trim());
-  return stdout.trim() && Number.isFinite(value) && value > 0 && value <= 8 ? value : undefined;
+  const value = Number(stdout);
+  return value > 0 && value <= MAX_DISPLAY_SCALE ? value : undefined;
 }
 
 /** Scale of the display showing Rex, when terminal-browser would otherwise guess it. Never throws. */
